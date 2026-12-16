@@ -1,0 +1,12 @@
+Orbit Pop third-party notices
+
+* The MN1 OpenXR Kit is supplied separately from the Sony runtime. Its
+  OpenXR 1.1.46 loader and headers, GLM 1.0.1 and glad 2.0.8 notices are in
+  OpenXR-Apache2.txt, glm-COPYING.txt and glad.txt.
+* VRM import uses JSON for Modern C++ 3.11.3 and stb_image 2.30.
+  See nlohmann-json.txt and stb-image.txt.
+* The bundled glyph atlas was rendered from DejaVu Sans Bold.
+  See dejavu.txt.
+* MinGW-w64 builds include runtime code covered by mingw.txt and the
+  GCC Runtime Library Exception, version 3.1. See GCC-GPL-3.txt and
+  GCC-Runtime-Exception.txt.
