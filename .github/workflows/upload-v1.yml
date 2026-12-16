@@ -1,0 +1,23 @@
+name: Attach Orbit Pop v1.0.0 downloads
+on:
+  push:
+    branches: [release-assets/v1.0.0]
+    paths: [.github/workflows/upload-v1.yml]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d4154ec66b00c3a0af8b0d9da0131c9706ca380f
+          persist-credentials: false
+      - name: Verify SHA-256 and attach files to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          test "$(gh release view v1.0.0 --repo toki1484/dance --json isDraft --jq .isDraft)" = true
+          gh release upload v1.0.0 --repo toki1484/dance OrbitPop-Windows-x64.zip OrbitPop-Source.zip OrbitPop-Preview.mp4 SHA256SUMS.txt
