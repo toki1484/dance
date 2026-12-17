@@ -1,5 +1,8 @@
 #include "host.hpp"
 #include "card.hpp"
+#ifdef ORBIT_MN1_CHECK
+#include "runtime.hpp"
+#endif
 #include <mn1/session.hpp>
 #include <mn1/target.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -28,7 +31,12 @@ int run(HINSTANCE instance){
     const auto path=folder/L"session.log";
     std::ofstream log(path);
     if(!log)throw std::runtime_error("Cannot write MN1Kit/session.log");
-    log<<"MN1Check 1.0 | OpenGL | strict stereo array"<<std::endl;
+    log<<"MN1Check 1.0 | strict stereo array"<<std::endl;
+    auto active=mn1::Backend::OpenGL;
+#ifdef ORBIT_MN1_CHECK
+    const auto options=readLaunch();
+    preferSonyRuntime(log,options.system);
+#endif
 
     demo::Host host;
     host.open(instance,static_cast<HMONITOR>(mn1::previewMonitor()));
@@ -60,7 +68,11 @@ int run(HINSTANCE instance){
             if(std::exchange(host.retry,false)){
                 session.reset();
                 log<<"Opening MN1"<<std::endl;
+#ifdef ORBIT_MN1_CHECK
+                session=openStereo(log,"MN1Check",options.preferred,active);
+#else
                 session=std::make_unique<mn1::Session>(log,"MN1Check");
+#endif
             }
             if(!session){Sleep(30);continue;}
             if(std::exchange(host.recenter,false))session->recenter();
@@ -77,7 +89,8 @@ int run(HINSTANCE instance){
             if(frame==mn1::Frame::submitted){
                 auto details=L"片眼 "+std::to_wstring(width)+L" × "+std::to_wstring(height)+
                     L" px    /    左 0    右 1\n"+(tracked?L"位置追跡中":L"位置追跡を確認中");
-                host.message(L"２層の画像を送信中",details.c_str(),true);
+                host.message(active==mn1::Backend::D3D11?L"D3D11 / ２層の画像を送信中":
+                             L"OpenGL / ２層の画像を送信中",details.c_str(),true);
             }else if(frame==mn1::Frame::closed){
                 session.reset();
                 host.message(L"接続が終了しました",L"機器を確認して R で再接続してください。");

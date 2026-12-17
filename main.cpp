@@ -7,7 +7,6 @@
 #include "music_import.hpp"
 #include <mn1/session.hpp>
 #include <mn1/target.hpp>
-#include "third_party/MN1Kit/runtime/include/display.hpp"
 #include <optional>
 #include <memory>
 #include <chrono>
@@ -131,7 +130,7 @@ class Stereo {
     bool loggedPair = false, loggedTracking = false, loggedRings = false;
     Launch options;
     bool configured = false;
-    bool d3d = false;
+    mn1::Backend active = mn1::Backend::D3D11;
     Clock::time_point opened{};
     void status(const char* code, const wchar_t* message) {
         if (badge != code)
@@ -175,32 +174,18 @@ class Stereo {
                 preferSonyRuntime(log, options.system);
                 configured = true;
             }
-            auto start = [&](bool useDX) {
-                d3d = useDX;
-                auto api = useDX ? mn1::Backend::D3D11 : mn1::Backend::OpenGL;
-                session = std::make_unique<mn1::Session>(log, "Orbit Pop", api);
-                opened = Clock::now();
-            };
-            try {
-                start(options.d3d);
-            } catch (const std::exception& e) {
-                if (dynamic_cast<const hi::mn1::WrongTarget*>(&e))
-                    throw;
-                if (auto xr = dynamic_cast<const hi::XrFailure*>(&e)) {
-                    if (xr->code == XR_ERROR_RUNTIME_UNAVAILABLE ||
-                        xr->code == XR_ERROR_FORM_FACTOR_UNAVAILABLE ||
-                        xr->code == XR_ERROR_FORM_FACTOR_UNSUPPORTED)
-                        throw;
-                }
-                log << "Initial graphics path failed: " << e.what() << "; trying "
-                    << (options.d3d ? "OpenGL" : "D3D11") << std::endl;
-                start(!options.d3d);
-            }
+            session = openStereo(log, "Orbit Pop", options.preferred, active);
+            opened = Clock::now();
             status("XR WAIT", L"PC表示｜OpenXR 開始待ち");
         } catch (const std::exception& e) {
             fallback(e);
         }
     }
+    void switchBinding() {
+        options.preferred = alternate(session ? active : options.preferred);
+        connect();
+    }
+    std::string binding() const { return session ? backendName(active) : ""; }
     void center() {
         head = {};
         loggedPair = loggedTracking = loggedRings = false;
@@ -249,11 +234,11 @@ class Stereo {
                     status("MN1 TRACKED", L"MN1 立体送信中・位置追跡中");
                 else
                     status("MN1 LIVE", L"MN1 立体送信中・位置追跡待ち");
-                detail += d3d ? L"｜D3D11" : L"｜OpenGL";
+                detail += active == mn1::Backend::D3D11 ? L"｜D3D11" : L"｜OpenGL";
                 if (!loggedPair || (tracked && !loggedTracking) || readRings) {
                     check.report(log, tracked, readRings);
                     if (readRings)
-                        layers = std::string(d3d ? "D3D11" : "OpenGL") + "    " + check.layerStatus();
+                        layers = binding() + "    " + check.layerStatus();
                     loggedPair = true;
                     loggedTracking |= tracked;
                     loggedRings |= readRings;
@@ -470,6 +455,11 @@ struct App {
             log << "Studio: foot z=" << p.z() << " mm, scale=" << p.percent() << "%" << std::endl;
             return;
         }
+        if (key == VK_F4 && stage.diagnostic) {
+            pcOnly = false;
+            xr.switchBinding();
+            return;
+        }
         if (key == 'R') {
             pcOnly = false;
             xr.connect();
@@ -668,7 +658,7 @@ struct App {
                 // Use the same posed mesh and song tick for the second aspect ratio.
                 if (host.landscape)
                     stage.layout(dancer, true);
-                stage.pcStatus(xr.badge, xr.layers);
+                stage.pcStatus(xr.badge, xr.layers, xr.binding());
                 stage.render(dancer, panel);
                 SwapBuffers(host.dc);
                 nextPreview = before + std::chrono::milliseconds(33);
@@ -704,7 +694,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         std::ofstream log(folder / "session.log");
         Host host;
         host.open(instance, static_cast<HMONITOR>(mn1::previewMonitor()));
-        App app(host, log, folder, Launch{});
+        App app(host, log, folder, readLaunch());
         app.loop();
         return 0;
     } catch (const std::exception& e) {

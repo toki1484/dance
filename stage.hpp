@@ -484,12 +484,13 @@ struct Stage : Show {
         text.jp(U"F7  初期化    F9  戻る", 0, -58.5f, 2.1f, lilac);
     }
     // PC-only status is appended after both XR layers have been released.
-    void pcStatus(const std::string& status, const std::string& layers) {
+    void pcStatus(const std::string& status, const std::string& layers, const std::string& binding) {
         if (mode != Menu || help)
             return;
         bool live = status == "MN1 LIVE" || status == "MN1 TRACKED";
         if (diagnostic) {
             topText.jp(U"PC  平面表示", 0, 62, 2.2, white);
+            topText.label("F4   D3D11 / OpenGL", 0, 56.8f, 2.17f, ice);
             topText.label(status, 0, -42.5f, 2.7f, live ? mint : gold);
             if (live && !layers.empty())
                 topText.label(layers, 0, -53, 2.35, layers.find("OK") != std::string::npos ? mint : gold);
@@ -504,8 +505,9 @@ struct Stage : Show {
             else
                 topText.jp(U"接続設定を確認", 0, -48, 2.2, white);
         } else {
-            overlay.pill({0, -65, 0}, 59, 3.9f, rgba(night, .94));
-            topText.label("PC 2D   /   " + status + "   /   F1  XR    F9  3D", 0, -65, 1.9, white);
+            overlay.pill({0, -65, 0}, 64, 3.9f, rgba(night, .94));
+            auto connection = live ? status + "  " + binding : status;
+            topText.label("PC 2D  /  " + connection + "  /  F1 XR   F9 3D", 0, -65, 1.9, white);
         }
     }
     void make(Avatar& dancer, float time) {

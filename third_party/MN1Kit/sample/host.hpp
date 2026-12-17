@@ -63,7 +63,7 @@ class Host {
             SelectObject(out,old);
             DeleteObject(face);
         };
-        text(34,16,cyan,L"ELF-MN1     /     OpenXR    +    OpenGL",true);
+        text(34,16,cyan,L"ELF-MN1     /     OpenXR    /    Stereo Array",true);
         text(65,31,ice,L"立体表示の確認",true);
         text(136,21,online?cyan:amber,status.c_str(),true);
         text(173,16,muted,detail.c_str());

@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <algorithm>
 #include <cwctype>
@@ -7,23 +8,46 @@
 #include <ostream>
 #include <string>
 
-struct Launch {
-    bool pc = false, system = false, diagnostic = false, d3d = false;
-    Launch() {
-        int count = 0;
-        auto args = CommandLineToArgvW(GetCommandLineW(), &count);
-        if (!args)
-            return;
-        for (int i = 1; i < count; ++i) {
-            std::wstring arg(args[i]);
-            pc |= arg == L"--pc";
-            system |= arg == L"--system-runtime";
-            diagnostic |= arg == L"--check-3d";
-            d3d |= arg == L"--d3d11";
-        }
+#include "launch.hpp"
+#include "third_party/MN1Kit/runtime/include/display.hpp"
+
+inline Launch readLaunch() {
+    Launch launch;
+    int count = 0;
+    if (auto args = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int i = 1; i < count; ++i)
+            launch.option(args[i]);
         LocalFree(args);
     }
-};
+    return launch;
+}
+
+// Orbit Pop and the bundled calibration app must use the same binding.
+// Keep the requested preference for reconnects even if a fallback was needed.
+inline std::unique_ptr<mn1::Session> openStereo(std::ostream& log, const char* app,
+                                                mn1::Backend preferred, mn1::Backend& active) {
+    auto start = [&](mn1::Backend api) {
+        auto session = std::make_unique<mn1::Session>(log, app, api);
+        active = api;
+        return session;
+    };
+    log << "MN1 stereo array, preferred binding: " << backendName(preferred) << std::endl;
+    try {
+        return start(preferred);
+    } catch (const hi::mn1::WrongTarget&) {
+        throw;
+    } catch (const std::exception& e) {
+        if (auto xr = dynamic_cast<const hi::XrFailure*>(&e)) {
+            if (xr->code == XR_ERROR_RUNTIME_UNAVAILABLE ||
+                xr->code == XR_ERROR_FORM_FACTOR_UNAVAILABLE ||
+                xr->code == XR_ERROR_FORM_FACTOR_UNSUPPORTED)
+                throw;
+        }
+        auto backup = alternate(preferred);
+        log << "Initial graphics path failed: " << e.what() << "; trying " << backendName(backup) << std::endl;
+        return start(backup);
+    }
+}
 
 // Select the installed SR runtime before the first OpenXR call. Never modify
 // system settings or replace a developer's explicit runtime selection.
