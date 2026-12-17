@@ -13,7 +13,7 @@ font = rounded(46 * scale)
 jp = ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc', 39 * scale, index=0)
 # Allocate tiles for only the non-ASCII UI glyphs used by the game.
 import re
-messages = re.findall(r'U"([^"]*)"', Path("src/render/stage.hpp").read_text())
+messages = re.findall(r'U"([^"]*)"', '\n'.join(Path('src/render', f).read_text() for f in ['stage.hpp','duet_view.hpp']))
 chars = ''.join(sorted({ch for msg in messages for ch in msg if ord(ch) >= 128}))
 img=Image.new('L',(1024*scale,2048*scale))
 draw=ImageDraw.Draw(img)

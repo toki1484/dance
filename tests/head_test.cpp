@@ -30,7 +30,7 @@ int main() {
     g.tick(65, 0);
     assert(g.returns == 2 && !g.home && g.hp == 100 && !g.live.total);
     g.tick(92, 18);
-    assert(g.side == -1 && g.home == 96 && g.bonus == 5);
+    assert(g.route == 1 && g.home == 96 && g.bonus == 5);
     g.tick(96, 0);
     assert(g.returns == 3);
     g.start(0);
@@ -38,7 +38,7 @@ int main() {
     g.musicEnd = 14;
     g.notes.clear();
     g.tick(12, -18);
-    assert(g.bonus == 1 && !g.home);
+    assert(g.bonus == 1 && g.home == 13);
 
     // Tracking loss and reacquisition can both happen with the clock paused.
     for (bool manual : {false, true}) {

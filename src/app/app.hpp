@@ -3,6 +3,7 @@
 #include "render/stage.hpp"
 #include "xr/stereo.hpp"
 #include "audio/player.hpp"
+#include "audio/feedback.hpp"
 #include "avatar/avatar_library.hpp"
 #include "storage/persistence.hpp"
 #include "audio/music_import.hpp"
@@ -21,6 +22,7 @@ class App {
     Stage stage;
     Avatar dancer;
     Player music;
+    Feedback feedback;
     localmusic::Importer importer;
     AvatarLibrary models;
     std::wstring caption;
@@ -28,9 +30,10 @@ class App {
     bool dualSensePresent = false;
     storage::ScoreStore scores;
     std::uint64_t trackingGeneration = 0;
-    bool stalled = false, unsaved = false;
+    bool stalled = false, unsaved = false, albumUnsaved = false;
 
     void save();
+    void saveAlbum();
     bool loadAvatar(const fs::path& path);
     void showAvatar(int index);
     bool choose(int index);

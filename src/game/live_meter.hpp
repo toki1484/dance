@@ -18,6 +18,9 @@ struct LiveMeter {
     std::string overallLabel() const {
         // Even a single miss on a long import must stay distinct from a full clear.
         int tenths = std::min(successes < total ? 999 : 1000, int(std::lround(overall() * 10)));
+        // Never round an almost-earned STAR up to its displayed threshold.
+        if (10LL * successes < 9LL * total)
+            tenths = std::min(tenths, 899);
         std::string label = std::to_string(tenths / 10);
         if (tenths % 10)
             label += "." + std::to_string(tenths % 10);

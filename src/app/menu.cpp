@@ -91,6 +91,38 @@ void App::importFiles(const std::vector<fs::path>& files) {
 void App::menu(int key) {
     auto& g = stage.game;
     auto& lib = stage.library;
+    if (key == VK_F3) {
+        stage.album.sound = !stage.album.sound;
+        if (stage.album.sound)
+            feedback.hit(0, 1, 0, 0);
+        else
+            feedback.stop();
+        saveAlbum();
+        return;
+    }
+    if (key == VK_F8) {
+        lib.queued = false;
+        stage.albumOpen = !stage.albumOpen;
+        stage.albumIndex = g.id;
+        stage.studio = stage.help = stage.diagnostic = false;
+        return;
+    }
+    if (stage.albumOpen) {
+        auto& index = stage.albumIndex;
+        if (key == VK_UP || key == VK_LEFT)
+            index = (index + 9) % 10;
+        if (key == VK_DOWN || key == VK_RIGHT)
+            index = (index + 1) % 10;
+        if (key == VK_RETURN) {
+            if (lib.active)
+                lib.select(-1);
+            g.id = index;
+            stage.albumOpen = false;
+        }
+        if (key == VK_ESCAPE)
+            stage.albumOpen = false;
+        return;
+    }
     if (key == VK_ESCAPE && lib.queued) {
         lib.queued = false;
         return;

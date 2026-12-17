@@ -184,7 +184,7 @@ int main() {
             }
             previous = note.lane;
             last = note.beat;
-            game.tick(note.beat, game.side * 18.f);
+            game.tick(note.beat, -18.f);
             game.press(note.lane);
             assert(game.holding(note.lane) == (note.duration != 0));
         }
@@ -202,7 +202,7 @@ int main() {
         int size = int(game.notes.size());
         assert(game.over() && game.best == size && game.hp == 100);
         assert(game.counts[0] == size && game.bonus == 6);
-        assert(game.score == size * 1000 + 9000);
+        assert(game.links == 6 && game.score == size * 1000 + 9000 + 6000);
         for (auto& note : game.notes)
             assert(note.done && !note.holding);
     };
@@ -321,7 +321,7 @@ int main() {
     assert(game.notes[1].done && !game.notes[0].done && game.grade == 2);
     game.start(0);
     game.notes.clear();
-    game.tick(11.8f, 28);
+    game.tick(11.54f, 28); // too early even though either side is playable
     game.tick(12, -17.5f);
     assert(game.bonus == 0);
     game.tick(12.2f, -18);

@@ -250,7 +250,8 @@ void avatarGpuTest(Stage& stage, Avatar& dancer, mn1::Target& target, GLuint arr
         renderPair(target, array, stage, *model, eyes);
         stage.render(*model, projection(0));
         check(vertices == bytes[0] && indices == 0, "Avatar uploaded more than once per frame");
-        std::cerr << "Pose bytes for three views: " << vertices << ", static index bytes: " << bytes[1] << '\n';
+        std::cerr << "Pose bytes for three views: " << vertices << ", static index bytes: " << bytes[1]
+                  << '\n';
     }
     glad_glBufferSubData = transfer;
 }
@@ -487,25 +488,46 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
 // Render the same timestamp through both viewport layouts. All controls
 // and charts belong to the game. Only this test harness simulates presses.
 void samples(Stage& st, Avatar& a, bool save) {
-    for (int j = 0; j <= 22; j++) {
+    for (int j = 0; j <= 30; j++) {
         auto& g = st.game;
-        bool easy = j == 13 || (j >= 17 && j != 22);
+        bool easy = j == 13 || (j >= 17 && j <= 21);
         g.start(j >= 9 ? 7 : 0, easy ? 0 : j >= 9 ? 2 : 1);
         st.help = j == 16 || j == 18;
         bool menu = st.help || j == 0 || j == 7 || j == 13 || j == 14 || j == 17;
-        st.mode = menu ? Menu : (j == 8 || j == 20) ? Result : Playing;
+        st.albumOpen = j == 28;
+        st.tracked = j >= 23;
+        st.mode = menu || st.albumOpen ? Menu : (j == 8 || j == 20 || j == 29) ? Result : Playing;
+        if (st.albumOpen) {
+            st.albumIndex = 7;
+            st.album.earn(7, {}, loveMedal);
+            st.album.earn(0, {}, loveMedal | beatMedal | starMedal);
+        }
+        auto lean = [&](double b) {
+            if (!st.tracked)
+                return 0.f;
+            if (std::abs(b - 12) <= .5)
+                return -23.f;
+            return std::abs(b - 28) <= .5 ? 23.f : 0.f;
+        };
         st.controls = j >= 17 ? Controls::DualSense : j == 13 ? Controls::XInput : Controls::Keyboard;
         st.paused = j == 21;
         st.studio = j == 7;
-        float t[] = {0,     2.25f, 4.1f, 8.16f,  9.32f, 14.12f, 17.2f, 0,  104, 16.5f, 18.5f, 20.4f,
-                     22.4f, 0,     0,    32.55f, 0,     0,      0,     23, 104, 4.2f,  16.45f};
+        float t[] = {0,      2.25f,  4.1f,   8.16f,  9.32f,  14.12f, 17.2f, 0,   104,  16.5f, 18.5f,
+                     20.4f,  22.4f,  0,      0,      32.55f, 0,      0,     0,   23,   104,   4.2f,
+                     16.45f, 10.35f, 14.24f, 16.34f, 30.18f, 30.58f, 0,     104, 34.2f};
         for (auto& n : g.notes) {
             if (n.beat > t[j] || j == 19 || j == 20)
                 break;
-            g.tick(n.beat, 0);
+            g.tick(n.beat, lean(n.beat));
             g.press(n.lane);
         }
-        g.tick(t[j], 0);
+        st.lean = lean(t[j]);
+        g.tick(t[j], st.lean);
+        if (j == 29) {
+            st.addedMedals = st.recordFinale();
+            check(st.addedMedals == (beatMedal | starMedal) && st.recordFinale() == 0,
+                  "Album award mismatch");
+        }
         if (j == 19 || j == 20)
             check(!g.hp && !g.failed() && g.over() == (j == 20), "EASY did not play to completion");
         st.make(a, .37f);
@@ -514,6 +536,22 @@ void samples(Stage& st, Avatar& a, bool save) {
             glViewport(0, 0, w, h);
             if (wide)
                 st.layout(a, true);
+            if (j >= 23 && st.mode == Playing) {
+                check(j != 23 || st.fx.choice > .9f, "Missing route prompt");
+                check(j != 24 || st.fx.route == -1, "Missing LOVE");
+                check(j != 25 || st.fx.highFive > .9f, "Missing high five");
+                check(j < 26 || st.fx.route == 1, "Missing BEAT");
+                check(j != 30 || st.prismActive, "Missing PRISM");
+                for (int lane = 0; lane < 4; ++lane) {
+                    auto palm = st.palms[lane < 2 ? 1 : 0] + st.singerShift;
+                    auto start = st.trajectory(lane, palm, 0.f);
+                    auto mid = st.trajectory(lane, palm, .5f);
+                    auto end = st.trajectory(lane, palm, 1.f);
+                    check(length(start - st.point(lane, 1)) < .01f && start.y < mid.y && mid.y < end.y &&
+                              length(end - palm) < .01f,
+                          "Note did not rise from key to palm");
+                }
+            }
             st.render(a, projection(0, 0, 400, wide));
             auto pic = pixels(w, h);
             check(std::count_if(pic.begin(), pic.end(), [](int c) { return c > 180; }) > 10000,

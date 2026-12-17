@@ -138,7 +138,8 @@ static void checkTrack() {
         advance(g.musicEnd);
         int total = int(g.notes.size());
         assert(!g.over() && gates > 6 && total >= 10 && g.hp == 100 && g.counts[0] == total);
-        assert(g.score == total * 1000 + gates * 1500 + g.returns * 500);
+        assert(g.links > 0 && g.links <= gates);
+        assert(g.score == total * 1000 + gates * 1500 + g.returns * 500 + g.links * 1000);
         g.tick(g.finishBeat, 0);
         assert(g.over() && library.best(level) == 0);
         library.records[track.key][level] = g.score;

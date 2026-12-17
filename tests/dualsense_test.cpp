@@ -49,6 +49,8 @@ void menus(Layout layout) {
         f.send(8, 0, false);
         f.expect(key);
     };
+    menu(0x08, 0x40, 0x72); // L3, sound
+    menu(0x08, 0x80, 0x77); // R3, album
     menu(0x18, 0, 0x71); // square, F2
     menu(0x28, 0, 0x0d); // cross, Enter
     menu(0x88, 0, 'V');

@@ -554,7 +554,7 @@ void Avatar::parse(std::filesystem::path path) {
 
 // Recompute directly from the bind pose. Both eyes and repeated paused frames
 // must see identical expression weights, with no accumulated shape drift.
-void Avatar::applyExpressions(float beat, float energy, float jump) {
+void Avatar::applyExpressions(float beat, float energy, float jump, const Reaction& reaction) {
     if (restPoints.empty())
         return;
     float phrase = fmodf(beat, 32.f);
@@ -566,6 +566,8 @@ void Avatar::applyExpressions(float beat, float energy, float jump) {
         blink += pulse(t, .13f, .06f, .21f);
     float wink = pulse(7.47f, .18f, .3f, .21f);
     float joy = std::max(pulse(15.4f, .28f, .28f, .26f), pulse(31.2f, .24f, .32f, .29f));
+    wink = std::max(wink, reaction.cheer * (1 - blink));
+    joy = std::max({joy, reaction.highFive, .68f * reaction.perfect});
     joy = std::max(joy, clamp(jump, 0.f, 1.f)) * (1 - std::max(blink, wink));
     float syllable = smoothstep(.05f, .38f, fract(beat)) * (1 - smoothstep(.47f, .9f, fract(beat)));
     float sing = (.33f + .32f * clamp(energy, 0.f, 1.f)) * syllable *
@@ -696,7 +698,7 @@ struct Encore {
 };
 } // namespace
 
-void Avatar::pose(float beat, int song, Placement placement, float energy, float jump) {
+void Avatar::pose(float beat, int song, Placement placement, float energy, float jump, const Reaction& reaction) {
     beat = std::max(0.f, beat);
     Encore encore(beat, energy, jump);
     const float power = encore.strength;
@@ -721,6 +723,19 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     float turn = weight(Sweep) + weight(Reach);
     float stepPulse = sinf(.5f * phase - .36f);
     float roll = mix(stepPulse, swing, opening);
+    // The invitation covers the route change. Its release reveals the new
+    // phrase, without resetting the beat or relying on a previous frame.
+    const bool love = reaction.route < 0, dance = reaction.route != 0;
+    const float invite = reaction.choice, five = reaction.highFive, encourage = reaction.cheer;
+    const float present = std::max(invite, five);
+    const float heart = love ? smoothstep(-.38f, .54f, cosf(phase * .25f - 1.95f)) : 0.f;
+    const float rock = sinf(phase * .25f - .42f);
+    const float chorus = .5f - .5f * cosf(phase * .125f);
+    const float punch = 2.f * smoothstep(-.67f, .67f, cosf(phase * .5f + .32f)) - 1.f;
+    const float beatHit = smoothstep(-.35f, .96f, cosf(phase));
+    auto blend = [](const mat4& from, const mat4& to, float t) {
+        return mat4_cast(slerp(quat_cast(from), quat_cast(to), t));
+    };
     auto set = [&](const std::string& name, const mat4& m) {
         auto it = bones.find(name);
         if (it == bones.end())
@@ -735,6 +750,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     float pose = melo ? 1.f - smoothstep(1.05f, 2.f, phrase) + smoothstep(15.25f, 16.f, phrase) : 0.f;
     if (power > 0)
         pose *= 1.f - power;
+    pose *= dance ? 0.f : 1.f - present;
     bool wink = pose > .68f || (bar > 3.28f && (measure & 1));
     bool happy = bar > 3.52f && bar < 3.92f && !(measure & 1);
     int frame = wink ? 3 : happy ? 2 : (measure & 1) || wave > .6f || pulse > .82f ? 1 : 0;
@@ -744,12 +760,18 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         else if (encore.cheer > .4f || encore.lead > .35f)
             frame = 1;
     }
+    if (reaction.highFive > .48f || reaction.perfect > .7f)
+        frame = 2;
+    else if (reaction.cheer > .53f)
+        frame = 3;
+    else if (reaction.choice > .4f)
+        frame = 1;
     vec2 tile = vec2(frame % 2, frame / 2) * .5f;
     for (auto& part : parts)
         for (size_t k = 0; k < part.expressionUV.size(); ++k)
             part.batch.vertices[k].uv = part.expressionUV[k] + tile;
 
-    applyExpressions(beat, energy, jump);
+    applyExpressions(beat, energy, jump, reaction);
 
     float accent = 1.f - opening;
     float twist = .27f * sway + accent * (.23f * turn * sway + .11f * roll);
@@ -760,6 +782,14 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         float lean = -.13f * encore.side * encore.air + .082f * roll;
         pelvis = encore.blend(pelvis, rot(yaw, Y) * rot(lean, Z));
     }
+    if (dance) {
+        // LOVE rocks through four beats. BEAT leads each strike from the hip.
+        float yaw = love ? .32f * rock * (1 - .8f * heart) : -.31f * punch;
+        float lean = love ? -.12f * rock : .086f * punch;
+        pelvis = blend(pelvis, rot(yaw, Y) * rot(lean, Z), 1 - .52f * encore.air);
+    }
+    if (present > 0)
+        pelvis = blend(pelvis, rot(.14f * five, Y) * rot(.035f * roll, Z), present);
     set("hips", pelvis);
     // Pitch from the waist to bring the face ahead of the voluminous curls.
     // Counter-rotate the neck so that her eyes still meet the audience.
@@ -791,6 +821,35 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         accentJoint("Orbit.skirt", rot(-.39f * turn - .18f * sway, Y) * rot(.14f * roll + .14f * lift, Z) *
                                        rot(-.16f * encore.air, X));
     }
+    auto movement = [&](const std::string& name) {
+        auto it = bones.find(name);
+        if (it == bones.end())
+            return mat4(1);
+        const auto& n = nodes[it->second];
+        return n.basis * n.motion * n.inverseBasis;
+    };
+    if (dance || present > 0 || reaction.gaze != 0 || reaction.perfect > 0 || encourage > 0) {
+        mat4 spine = movement("spine"), head = movement("head");
+        if (dance) {
+            float lean = love ? .22f * rock : -.17f * punch;
+            float pitch = love ? .032f * pulse : .135f * beatHit;
+            spine = rot(lean, Z) * rot(pitch + tilt, X);
+            head = rot(-.355f - tilt - pitch * .55f, X) * rot(love ? -.28f * rock : .12f * punch, Z) *
+                   rot(love ? -.19f * rock : .24f * punch, Y);
+        }
+        if (present > 0) {
+            spine = blend(spine, rot(tilt + .105f * five, X), present);
+            head = blend(head, rot(-.39f - tilt - .08f * five, X) * rot(.14f * five, Z), present);
+        }
+        // Turn through the neck relative to the animated shoulders. Keep a
+        // little of the dance tilt while looking towards the viewer.
+        vec3 forward = mat3(pelvis * spine * head) * Z;
+        float gaze = clamp(reaction.gaze, -1.f, 1.f);
+        float yaw = .46f * gaze - std::abs(gaze) * .84f * atan2f(forward.x, forward.z);
+        float nod = .11f * reaction.perfect + .12f * encourage;
+        set("spine", spine);
+        set("head", rot(clamp(yaw, -.65f, .65f), Y) * rot(nod, X) * rot(-.19f * encourage, Z) * head);
+    }
 
     // Bind positions in common, forward-facing coordinates. This also works
     // when a 0.x avatar has a 180 degree root or rotated local joint axes.
@@ -811,6 +870,10 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         x *= mix(placement.percent() > 100 ? .25f : .72f, 1.f, pose);
     if (power > 0)
         x = mix(x, height * (.045f * encore.swivel - .042f * stepPulse * (1 - encore.air)), power);
+    if (dance)
+        x = height * (love ? .049f * rock : -.059f * punch) * (1.f - encore.air);
+    if (present > 0)
+        x = mix(x, -.009f * height * roll, present);
     vec3 travel(x, height, 0);
     for (int i : {-1, 1}) {
         std::string q = i == 1 ? "left" : "right";
@@ -863,8 +926,45 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         }
         if (power > 0)
             arm = mix(arm, encore.arms(s, swing, placement.percent() > 100), power);
-        set(q + "UpperArm", rot(s * arm.x, Z) * rot(-s * arm.y, Y));
-        set(q + "LowerArm", rot(s * arm.z, Z) * rot(-s * arm.w, Y));
+        if (love) {
+            // Gather the sweeping arms into a heart in front of the chest.
+            vec4 sweep(-.53f + .6f * s * rock + .42f * chorus, .18f, .63f + .43f * s * rock, .35f);
+            arm = mix(sweep, vec4(-.53f + .1f * pulse, .75f, .59f, 1.98f), heart);
+        } else if (dance) {
+            // Alternate a tight elbow guard with a diagonal punch. Every
+            // second pair reaches forward instead of straight out to the side.
+            float strike = .5f + .5f * s * punch;
+            float forward = .5f - .5f * cosf(phase * .25f);
+            vec4 target(.68f - .68f * forward + .39f * chorus, .04f + .81f * forward, .22f - .15f * beatHit, .09f);
+            arm = mix(vec4(-1.12f, .26f, 1.84f, .4f), target, strike);
+        }
+        if (dance && placement.percent() > 100)
+            arm.y -= .3f * (1 - heart);
+        if (dance && encore.air > 0)
+            arm = mix(arm, encore.arms(s, swing, placement.percent() > 100), .78f * encore.air);
+        arm.x += .13f * reaction.perfect;
+        if (encourage > 0)
+            arm = mix(arm, vec4(-.96f + .2f * pulse, .25f, 2.09f, .5f), .8f * encourage);
+        // Follow the same beat clock as the rising note. Prepare outside the
+        // face, touch at +.50 and recover before the next same-hand stroke.
+        const float age = reaction.touch[i == 1 ? 0 : 1];
+        const float touch = smoothstep(0.f, .39f, age) * (1.f - smoothstep(.66f, .93f, age));
+        const bool slash = reaction.route > 0;
+        const float cut = smoothstep(.4f, .68f, age);
+        const float tap = smoothstep(.35f, .53f, age) * (1.f - smoothstep(.53f, .78f, age));
+        if (touch > 0) {
+            vec4 catchNote(-.16f - .32f * tap, .43f + .19f * tap, 1.05f, .26f);
+            vec4 slice = mix(vec4(.48f, .23f, .56f, .27f), vec4(-.64f, .96f, .14f, .4f), cut);
+            arm = mix(arm, slash ? slice : catchNote, touch);
+        }
+        if (invite > 0)
+            arm = mix(arm, vec4(-.42f + .08f * pulse, .13f, .97f + .14f * s * reaction.gaze, .42f), invite);
+        if (five > 0)
+            arm = mix(arm, s < 0 ? vec4(.48f, .79f, .69f, .38f) : vec4(-.87f, .18f, .18f, .25f), five);
+        mat4 upperArm = rot(s * arm.x, Z) * rot(-s * arm.y, Y);
+        mat4 lowerArm = rot(s * arm.z, Z) * rot(-s * arm.w, Y);
+        set(q + "UpperArm", upperArm);
+        set(q + "LowerArm", lowerArm);
         set(q + "Hand", rot(s * mix(.38f * cosf(phase), (s > 0 ? -.3f : -.09f), pose), Z) *
                             rot(.32f * drive * sinf(phase) * (1.f - pose), X));
 
@@ -873,6 +973,35 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
             float wrist = mix(flick, s > 0 ? -.17f : .22f, encore.air);
             mat4 flourish = rot(s * wrist, Z) * rot(.39f * encore.bounce, X);
             accentJoint(q + "Hand", flourish);
+        }
+        if (dance || present > 0 || touch > 0) {
+            mat4 hand = movement(q + "Hand");
+            if (love) {
+                mat4 inward = rot(s * .33f, Z) * rot(-s * .35f, Y);
+                hand = blend(rot(.54f * s * cosf(.5f * phase), Z), inward, heart);
+            } else if (dance)
+                hand = rot(.12f * s * beatHit, Z) * rot(.45f * punch * s, X);
+            // Imported rigs often rest palm-down. Infer the twist from
+            // their finger knuckles when the optional bones are present.
+            float wristRoll = 0;
+            if ((touch > 0 || five > 0) && bones.count(q + "IndexProximal") && bones.count(q + "LittleProximal")) {
+                vec3 span = rest(q + "IndexProximal") - rest(q + "LittleProximal");
+                wristRoll = atan2f(span.z, span.y);
+            }
+            if (touch > 0) {
+                mat4 open = rot(s * (.79f + .26f * tap), Z) * rot(s * .66f, Y) * rot(.69f - wristRoll, X);
+                mat4 edge = rot(s * (.42f - .86f * cut), Z) * rot(s * .29f, Y);
+                hand = blend(hand, slash ? edge : open, touch);
+            }
+            if (invite > 0)
+                hand = blend(hand, rot(.34f * s, Z) * rot(-.37f, X), invite);
+            if (five > 0 && s < 0) {
+                // Melo's open right hand on screen left. Orient the fingers
+                // upright and the palm towards the viewer on a 25° stand.
+                mat4 palm = rot(-1.41f, Z) * rot(-.75f, Y) * rot(1.51f - wristRoll, X);
+                hand = blend(hand, palm, five);
+            }
+            set(q + "Hand", hand);
         }
         Step& leg = legs[i == 1 ? 0 : 1];
         leg.side = q;
@@ -915,6 +1044,14 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
             leg.lift = mix(leg.lift, mix(tap, folded ? 1.f : 0.f, encore.air), power);
             leg.crossStep = mix(leg.crossStep, folded ? -.52f * s * encore.air : 0.f, power);
         }
+        if (dance) {
+            float lift = leg.lift;
+            float width = love ? .069f - .055f * lift : .117f + .035f * lift;
+            float rise = lift * (love ? .111f : .088f);
+            float reach = lift * (love ? -.165f : -.115f);
+            vec3 stepGoal = Y * foot.y + height * vec3(s * width, rise, reach);
+            leg.goal = mix(stepGoal, leg.goal, std::max(encore.air, present));
+        }
         float radius = length(leg.thigh) + length(leg.shin);
         vec3 d = leg.goal - leg.pivot;
         float extension = sqrtf(std::max(0.f, radius * radius - (d.x - x) * (d.x - x) - d.z * d.z));
@@ -922,6 +1059,8 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     }
     // Bend both knees into the downbeat and rise on the upbeat.
     travel.y -= (.005f + .028f * (1.f - pulse)) * height;
+    if (dance)
+        travel.y -= height * (1 - present) * (love ? .008f * (1 + rock) : .031f * beatHit);
     if (power > 0)
         travel.y -= power * height * (.024f * encore.bend + .005f * pulse * (1 - encore.air));
     for (auto& leg : legs) {
@@ -951,5 +1090,17 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
                  scale(mat4(1), vec3(scaleMM)) * shift(-base);
     ankles[0] = stage * nodes[bones.at("leftFoot")].world[3];
     ankles[1] = stage * nodes[bones.at("rightFoot")].world[3];
+    for (int i : {0, 1}) {
+        std::string side = i ? "right" : "left";
+        auto wrist = bones.find(side + "Hand");
+        if (wrist != bones.end()) {
+            const auto& hand = nodes[wrist->second];
+            hands[i] = stage * hand.world * hand.inverseBasis * vec4((i ? -.035f : .035f) * height, 0, 0, 1);
+        } else {
+            auto elbow = bones.find(side + "LowerArm");
+            int id = elbow != bones.end() ? elbow->second : bones.at(side + "UpperArm");
+            hands[i] = stage * nodes[id].world[3];
+        }
+    }
     deform(stage);
 }

@@ -21,6 +21,7 @@ using Device = uintptr_t;
 
 // Share the XInput button layout without pulling Win32 into the parser.
 constexpr Mask up = 1, down = 2, left = 4, right = 8, options = 0x10, create = 0x20;
+constexpr Mask l3 = 0x40, r3 = 0x80;
 constexpr Mask l1 = 0x100, r1 = 0x200, cross = 0x1000, circle = 0x2000, square = 0x4000, triangle = 0x8000;
 inline bool supported(uint32_t vendor, uint32_t product) {
     return vendor == 0x054c && (product == 0x0ce6 || product == 0x0df2); // DualSense and Edge
@@ -61,6 +62,7 @@ inline std::optional<Mask> decode(const uint8_t* bytes, size_t size) {
         buttons |= create;
     if (extra & 0x20)
         buttons |= options;
+    buttons |= extra & (l3 | r3);
     return buttons;
 }
 
@@ -118,6 +120,10 @@ class Input {
                 emit(laneButtons[i], playing ? laneKeys[i] : menu[i]);
             if (playing && (lifted & laneButtons[i]) && !(keyboard & laneButtons[i]))
                 presses.push_back({laneKeys[i], time, true, true, sony});
+        }
+        if (!playing) {
+            emit(l3, 0x72); // F3 hit sounds
+            emit(r3, 0x77); // F8 album
         }
         emit(l1, 'Q');
         emit(r1, 'E');

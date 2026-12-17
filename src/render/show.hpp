@@ -6,6 +6,13 @@
 struct Show : Highway {
     float energy = 0, jump = 0;
     vec3 floorShift{}, singerShift{};
+    std::array<vec3, 2> palms{};
+    vec2 face{};
+    float maxDepth = 26;
+    void showReaction(const Reaction& reaction, bool prism) {
+        fx = reaction;
+        prismActive = prism;
+    }
     struct Bounds {
         float left = 0, right = 0, top = 0, front = -100, clearance = 100;
     } bounds;
@@ -17,6 +24,7 @@ struct Show : Highway {
     }
     void measure(const Avatar& dancer) {
         bounds = {};
+        palms = dancer.hands;
         // Preserve side clearance for both eyes at a 385 mm viewing distance,
         // including off-axis views. Reuse these limits in each layout.
         for (auto& part : dancer.parts)
@@ -76,9 +84,171 @@ struct Show : Highway {
         if (energy)
             y = clamp(y, lift - 5.f, std::max(lift - 5.f, ceiling));
         singerShift = vec3(x, y, z);
+        face = vec2(x, y + placement.y() + .8f * placement.height());
+        maxDepth = placement.frontLimit() - .25f;
         // Lift perpendicular to the stand, keeping the shoe shadows on the
         // same patch of the moving deck through take-off and landing.
         floorShift = singerShift - standUp * air;
+    }
+    // Choice medals float outside the face. Leaning towards one brings
+    // its faceted emblem closer without moving the other target.
+    void choiceMedals() {
+        for (int side : {-1, 1}) {
+            const bool love = side < 0;
+            float focus = smoothstep(.04f, .93f, side * fx.gaze);
+            float opacity = fx.choice * (.86f + focus * .14f);
+            auto hand = singerShift + palms[love ? 1 : 0];
+            float span = wide ? 47.f : 23.f;
+            float x = side * span + singerShift.x * (wide ? .65f : .11f);
+            float y = clamp(hand.y + 5.f, 23.f, 32.f);
+            if (wide)
+                y += 10.f * smoothstep(44.f, 61.f, std::abs(x));
+            vec3 p(x, y + .68f * sinf(beat * 2 + side), 4.f + focus * 8.f);
+            auto hue = love ? rose : aqua;
+            float size = (wide ? 8.1f : 5.05f) * (.78f + .2f * fx.choice + .09f * focus + .045f * pulse);
+            size = std::min(size, room(p + Z * 2.f).x * .8f);
+            front.ring(p - Z * 2.f, size, size, rgba(love ? 0x440d33 : 0x071f4d, opacity), 40);
+            front.ring(p - Z, size, .38f, rgba(hue, opacity));
+            for (int k = 0; k < 4; ++k)
+                segment(front, p, size * 1.13f, .32f, k * 1.5708f + side * beat, .46f + focus * .64f,
+                        rgba(snow, opacity), 1, 10);
+            emblem(front, p, size * (love ? .7f : .76f), love, opacity);
+            halo(glow, p, size * 1.45f, size * 1.75f, hue, (.23f + .28f * focus) * opacity);
+            sparkle(glow, p + vec3(-.42f, .41f, .11f) * size, size * .28f, white, opacity);
+        }
+    }
+    // A forward-moving shock wave starts at the skinned right palm.
+    // The open middle leaves the hand visible even at peak brightness.
+    void highFiveBurst(float age) {
+        vec3 palm = singerShift + palms[1];
+        palm.z = std::min(palm.z + .45f, maxDepth);
+        float alpha = fx.highFive;
+        Color hue = routeColor(ice);
+        halo(glow, palm, 9.f, 9.f, hue, alpha * .57f);
+        halo(glow, palm, 9.f, 1.2f, snow, .84f * alpha);
+        float reach = 1 - expf(-3.2f * age);
+        for (int i = 0; i < 24; ++i) {
+            float a = (i + reach) * circleRad / 24;
+            auto axis = radial(a);
+            vec3 p = palm + axis * (4.f + 7.f * reach);
+            p.z = std::min(maxDepth, p.z + 2.f * reach);
+            auto color = jewel(i % 2 ? hue : gold, i / 3);
+            if (room(p).x > 3.2f && room(p).y > 3.2f && p.y < 47)
+                segment(glow, palm + Z * (p.z - palm.z), 4.f + 7.f * reach, .57f, a - .112f, .224f,
+                        rgba(snow, alpha * smoothstep(8.f, 12.f, distance(face, vec2(p)))), 1, 3);
+            vec3 star = palm + axis * (5.f + (8 + i % 5 * 2) * reach);
+            star.z = std::min(maxDepth, p.z + 8.f * reach * sinf(3 * a));
+            float fade = smoothstep(0.f, 3.f, std::min({room(star).x, room(star).y, 49.f - star.y}));
+            fade *= smoothstep(9.f, 14.f, distance(face, vec2(star)));
+            if (!fade)
+                continue;
+            sparkle(glow, star, fade * (i % 3 ? 1.28f : 2.52f), color, alpha * fade);
+            halo(glow, star, 5, 5, color, .53f * alpha * fade);
+        }
+    }
+    // LOVE petals turn on a raised centre fold. Two curved satin ribbons
+    // swoop up from the sides of the deck, each carrying a train of hearts.
+    void petals(float power) {
+        for (int side : {-1, 1}) {
+            auto at = [&](float t) {
+                float a = 6.f * t + beat * .62f + side * .83f;
+                return vec3(side * (wide ? 53 + 19 * sinf(a) : 23 + 4 * sinf(a)), -12 + 69 * t,
+                            -27 + 19 * cosf(a));
+            };
+            auto edge = [&](float t) {
+                float a = t * 10.f + beat * .71f;
+                return at(t) + vec3(3.42f * cosf(a), -.94f, 4.84f * sinf(a));
+            };
+            for (int i = 0; i < 40; ++i) {
+                float u = i / 40.f, v = (i + 1) / 40.f;
+                float a = power * sinf(3.14159f * u);
+                auto hue = jewel(rose, i / 5);
+                lights.fade(at(u), at(v), edge(v), edge(u), rgba(hue, .72f * a), rgba(bloom, .18f * a));
+                lights.line(at(u), at(v), .32f, rgba(0xffddbc, .86f * a));
+            }
+            for (int j = 0; j < 5; ++j) {
+                float u = fract(.18f * beat + .2f * j);
+                vec3 p = at(u);
+                float a = power * sinf(3.14159f * u);
+                emblem(lights, p, 1.45f + .3f * (j % 3), true, a);
+                lights.halo(p, 7, 7, rose, .83f * a);
+            }
+        }
+        for (int i = 0; i < 36; ++i) {
+            float t = fract(i * .618034f + beat * (.088f + .013f * (i % 4)));
+            float a = i * 2.4f + t * 9.f;
+            int s = i % 2 ? 1 : -1;
+            vec3 p(s * (wide ? 44 + 48 * sinf(a * .34f) : 22 + 5 * sinf(a)), 49 - 58 * t, -16 + t * 35);
+            float fade = power * sinf(3.14159f * t) * smoothstep(0.f, 4.f, room(p).x);
+            fade *= smoothstep(10.f, 21.f, std::abs(p.x - singerShift.x));
+            if (fade <= .02f)
+                continue;
+            vec3 v = radial(a) * (1.31f + .18f * (i % 4));
+            vec3 w = vec3(v.y, -v.x, 0) * (.45f * cosf(a * 1.45f)) + Z * .64f;
+            auto& out = p.z > 3.f ? glow : lights;
+            auto tint = jewel(i % 3 ? rose : 0xffac9e, i);
+            out.tri(p - v, p + w, p + v, rgba(tint, fade));
+            out.tri(p - v, p - w, p + v, rgba(0xffceda, .71f * fade));
+        }
+    }
+    void lasers(float power) {
+        // A second moving bank sweeps across the fixed bank on the offbeat.
+        for (int side : {-1, 1}) {
+            vec3 p(side * (wide ? 88 : 28), -19, -42);
+            for (int i = 0; i < 7; ++i) {
+                float phase = beat * 1.57f + .37f * i;
+                float sweep = .59f + .27f * cosf(phase) + .13f * pulse;
+                vec3 tip = p + vec3(-side * (wide ? 142 : 64) * sweep, 50 + i * 11, -36 + i * 7);
+                auto c = jewel(i % 3 ? aqua : blue, i);
+                float a = power * (.48f + .52f * pulse);
+                lights.fade(p - X, p + X, tip + X * 3.f, tip - X * 3.f, rgba(c, .24f * a), rgba(c, 0));
+                lights.line(p, tip, .22f, rgba(c, .63f * a));
+            }
+            for (int i = 0; i < 4; ++i) {
+                float t = fract(.34f * beat + .25f * i);
+                vec3 q(side * (wide ? 39 + t * 44 : 20 + t * 5), -3 + 53 * t, -25 + t * 27);
+                float a = power * sinf(3.14159f * t);
+                emblem(lights, q, 2.f + pulse, false, a);
+                lights.halo(q, 6, 6, aqua, a * .65f);
+            }
+        }
+    }
+    void routeShow(const Game& game) {
+        if (fx.route) {
+            float power = .78f + .22f * fx.perfect;
+            if (fx.route < 0)
+                petals(power);
+            else
+                lasers(power);
+        }
+        if (fx.choice > 0)
+            choiceMedals();
+        if (fx.highFive > 0)
+            highFiveBurst(std::max(0.f, beat - float(game.flash)));
+        float age = beat - float(game.linkAt);
+        if (age < 0 || age >= 2)
+            return;
+        // Two interlocked rings tilt from the back of the stage towards
+        // the viewer, with opposing glints running round their rims.
+        for (int side : {-1, 1}) {
+            auto at = [&](float a) {
+                float r = 8.f + 11.5f * (1.f - expf(-2.2f * age));
+                return vec3(r * (cosf(a) + .47f * side), 18.f + sinf(a) * r * .78f,
+                            -13 + age * 10.f + side * 11.f * sinf(a + .66f));
+            };
+            for (int k = 0; k < 64; ++k) {
+                float a = circleRad * k / 64;
+                vec3 p = at(a), q = at(a + circleRad / 64);
+                auto& out = p.z > 0 && std::abs(p.x - singerShift.x) > 12 ? glow : lights;
+                float alpha = 1 - smoothstep(.6f, 2.f, age);
+                Color c = jewel(side < 0 ? gold : routeColor(aqua), k / 8);
+                out.line(p, q, 1.19f, rgba(c, .68f * alpha));
+                out.line(p, q, .31f, rgba(snow, alpha));
+            }
+            auto p = at(side * (age * 5.f + .33f));
+            sparkle(glow, p, std::min(2.64f, room(p).x), snow, 1 - .5f * age);
+            halo(glow, p, 7, 7, gold, 1 - .5f * age);
+        }
     }
     // Orbiting light trails wrap behind and in front of the skirt. The
     // camera and note timing never move with the performer.
@@ -86,20 +256,20 @@ struct Show : Highway {
         if (energy < .005f)
             return;
         const float orbit = smoothstep(.2f, .58f, energy);
-        const float wings = smoothstep(.43f, .79f, energy);
-        const float finale = smoothstep(.68f, 1.f, energy);
+        const float wings = smoothstep(.43f, .79f, energy) * (fx.route && !prismActive ? .55f : 1.f);
+        const float finale = smoothstep(.68f, 1.f, energy) * (fx.route ? .56f : 1.f);
         const float scale = place.percent() * .01f;
         vec3 feet = floorShift + vec3(0, place.y(), place.z());
         vec3 hub = singerShift + vec3(0, place.y() + scale * 28, place.z() + 11);
         float cycle = circleRad * beat / 8;
-        vec3 halo = hub - Z * 27.f;
-        lights.halo(halo, 56, 57, 0x9040ff, energy * .6f);
-        lights.halo(halo + Y * 9.f, 29, 32, 0xff8dcc, energy * .33f);
+        vec3 rear = hub - Z * 32.f;
+        lights.halo(rear, 56, 57, routeColor(0x9040ff, 1), energy * .38f);
+        lights.halo(rear + Y * 9.f, 29, 32, routeColor(0xff8dcc), energy * .23f);
         // A pair of sweeping fans follow the moving stage, not the HUD.
         for (int side : {-1, 1}) {
-            Color hue = side < 0 ? ice : bloom;
+            Color hue = routeColor(side < 0 ? ice : bloom, side > 0);
             vec3 base = feet + X * float(side * 9) - Z * 15.f;
-            for (int k = 0; k < 5; k++) {
+            for (int k = 0; k < (fx.route ? 3 : 5); k++) {
                 float f = (k + 1) / 6.f;
                 float angle = side * (.11f + 1.08f * f + .17f * cosf(cycle * 2 + f));
                 vec3 axis(sinf(angle), cosf(angle), -.12f), right(axis.y, -axis.x, 0);
@@ -113,23 +283,30 @@ struct Show : Highway {
                 auto at = [&](float v) {
                     float a = beat * 1.55f + side * 1.57f - v * 2.92f;
                     float r = scale * (17.8f + 2.9f * v + 2.f * jump);
-                    return hub + vec3(cosf(a) * r, -9.3f + side * 6.8f * cosf(a) + 4.8f * sinf(a) - v * 5.f,
-                                      18.8f * sinf(a));
+                    vec3 p = hub + vec3(cosf(a) * r, -9.3f + side * 6.8f * cosf(a) + 4.8f * sinf(a) - v * 5.f,
+                                        18.8f * sinf(a));
+                    p.z = std::min({p.z, maxDepth, .46631f * (p.y + 65.f)});
+                    return p;
                 };
                 for (int i = 0; i < 44; i++) {
                     float u = i / 44.f;
                     vec3 a = at(u), b = at((i + 1) / 44.f);
                     Batch& out = a.z > hub.z + 5.f ? glow : accents;
-                    float bright = orbit * (1.f - u);
-                    out.line(a, b, 1.95f, rgba(hue, .42f * bright));
+                    float space = std::min(room(a).x, room(b).x);
+                    if (space < 1.f)
+                        continue;
+                    float bright = orbit * (1.f - u) * smoothstep(1.f, 3.f, space);
+                    out.line(a, b, 1.95f, rgba(jewel(hue, i / 6), .54f * bright));
                     out.line(a, b, .46f + .4f * jump, rgba(snow, .91f * bright));
                     if (i % 3 == 0)
-                        out.halo(a, 3.f, 3.f, hue, .24f * bright);
+                        halo(out, a, 3.f, 3.f, hue, .24f * bright);
                 }
                 vec3 lead = at(0);
                 auto& out = lead.z > hub.z + 5.f ? glow : accents;
-                sparkle(out, lead, 2.6f * orbit, white, orbit);
-                out.halo(lead, 6, 6, hue, .77f * orbit);
+                float size = std::min(2.6f * orbit, room(lead).x);
+                if (size > 0)
+                    sparkle(out, lead, size, white, orbit);
+                halo(out, lead, 6, 6, hue, .77f * orbit);
             }
             if (wings > 0) {
                 // Faceted feathers open on the beat. Their edges fan back
@@ -140,15 +317,16 @@ struct Show : Highway {
                     vec3 dir(side * cosf(a), sinf(a), -.34f);
                     vec3 cross(-side * dir.y, side * dir.x, 0);
                     float size = (wide ? 35.f : 24.f) * (1.f - .4f * u) * (.84f + .20f * pulse + .26f * jump);
-                    vec3 root = hub + vec3(5.f * side, 6.f - 7.f * u, -12);
+                    vec3 root = hub + vec3(5.f * side, 6.f - 7.f * u, -24);
                     vec3 tip = root + dir * size;
                     vec3 elbow = mix(root, tip, .52f);
                     vec3 l = elbow + cross * 1.84f, r = elbow - cross * 1.84f;
-                    vec3 color = mix(vec3(rgba(hue)), vec3(rgba(gold)), u * .76f);
+                    Color facet = jewel(hue, j);
+                    vec3 color = mix(vec3(rgba(facet)), vec3(rgba(gold)), u * .38f);
                     lights.tri(root, l, tip, vec4(color, .42f * wings));
                     lights.tri(root, r, tip, vec4(color, .18f * wings));
                     lights.line(l, tip, .35f, rgba(snow, .65f * wings));
-                    lights.halo(tip, 4, 4, hue, .52f * wings);
+                    lights.halo(tip, 4, 4, facet, .52f * wings);
                     sparkle(lights, tip, (j % 2 ? 1.25f : .75f), snow, wings);
                 }
             }
@@ -167,14 +345,14 @@ struct Show : Highway {
             p.z = -24.f + 49.f * f;
             float alpha =
                 finale * std::min(1.f, 5 * f * (1 - f)) * smoothstep(11.f, 22.f, std::abs(p.x - hub.x));
-            if (alpha < .01f || p.y < -10)
+            if (alpha < .01f || p.y < -10 || p.y > 46 || room(p).x < 2.6f)
                 continue;
             Color colors[] = {gold, ice, bloom, lime, snow};
-            Color c = colors[i % 5];
+            Color c = jewel(routeColor(colors[i % 5], i), i);
             auto& out = p.z > hub.z ? glow : accents;
             if (i % 4 == 0) {
                 sparkle(out, p, (.7f + 1.85f * f), c, alpha);
-                out.halo(p, 5, 5, c, alpha * .57f);
+                halo(out, p, 5, 5, c, alpha * .57f);
             } else {
                 vec3 a = radial(angle + 8 * f) * (.61f + 1.2f * f);
                 vec3 b = vec3(-a.y, a.x, 0) * (.29f * cosf(angle * 3 + beat));
@@ -187,8 +365,8 @@ struct Show : Highway {
             for (int k = 0; k < 18; k++) {
                 float a = circleRad * k / 18 + t * .35f;
                 float opacity = finale * (1 - .5f * t);
-                auto q = halo + Z * (t * 17);
-                Color c = k % 2 ? gold : ice;
+                auto q = rear + Z * std::min(t * 17, -rear.z);
+                Color c = jewel(routeColor(k % 2 ? gold : ice, k), k);
                 segment(lights, q, r, 1.4f, a, .29f, rgba(c, opacity * .74f), 1, 8);
                 sparkle(lights, q + radial(a) * r, 2.1f, c, opacity);
             }

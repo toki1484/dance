@@ -25,6 +25,12 @@ App::App(Host& h, std::ostream& out, fs::path path, Launch options)
     stage.placement = saved.placement;
     stage.game.difficulty = saved.difficulty;
     stage.library.records = std::move(saved.local);
+    if (!stage.album.load(data / "album.txt")) {
+        albumUnsaved = true;
+        MessageBoxW(host.window, L"アルバムを読み込めません。書き込みを保留しました。", title,
+                    MB_ICONWARNING);
+    } else if (stage.album.recovered())
+        MessageBoxW(host.window, L"アルバムを読み取れる記録から復元しました。", title, MB_ICONWARNING);
     std::ifstream paths(data / "music.txt");
     stage.library.restore("Music", paths);
     if (!pcOnly)
@@ -32,8 +38,20 @@ App::App(Host& h, std::ostream& out, fs::path path, Launch options)
 }
 
 App::~App() {
+    feedback.stop();
     music.stop();
     importer.cancel();
+}
+
+void App::saveAlbum() {
+    while (!stage.album.save()) {
+        albumUnsaved = true;
+        if (MessageBoxW(host.window,
+                        L"メダルや効果音設定を保存できません。空き容量と権限を確認してください。", title,
+                        MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY)
+            return;
+    }
+    albumUnsaved = false;
 }
 
 void App::save() {
@@ -71,6 +89,7 @@ void App::beginPlay() {
         g.start(g.id, g.difficulty);
         log << "Start " << songs[g.id].title;
     }
+    stage.addedMedals = 0;
     stage.mode = Playing;
     stage.paused = false;
     xr.resetTracking();
@@ -78,6 +97,7 @@ void App::beginPlay() {
 }
 
 void App::finish() {
+    feedback.stop();
     if (!music.stop())
         throw std::runtime_error("Audio stop failed");
     auto& g = stage.game;
@@ -88,13 +108,19 @@ void App::finish() {
         auto& best =
             lib.active ? lib.records[lib.track->key][g.difficulty] : stage.records[g.difficulty][g.id];
         best = std::max(best, g.score);
+        stage.addedMedals = stage.recordFinale();
+        if (stage.addedMedals || albumUnsaved)
+            saveAlbum();
         save();
     }
-    log << "End HP=" << g.hp << " score=" << g.score << " combo=" << g.best << " grades=" << g.counts[0]
-        << "," << g.counts[1] << "," << g.counts[2] << "," << g.counts[3] << std::endl;
+    log << "End HP=" << g.hp << " score=" << g.score << " combo=" << g.best << " route=" << g.route
+        << " highFive=" << g.returns << " links=" << g.links << " medals=" << stage.medals()
+        << " grades=" << g.counts[0] << "," << g.counts[1] << "," << g.counts[2] << "," << g.counts[3]
+        << std::endl;
 }
 
 void App::pause() {
+    feedback.stop();
     auto& g = stage.game;
     const double seconds = music.pause() - stage.offset * .001;
     g.tick(seconds * g.tempo() / 60, stage.lean, stage.tracked, host.lean());
@@ -118,6 +144,8 @@ void App::playInput() {
     auto& g = stage.game;
     const double seconds = stage.paused ? 0 : music.seconds() - stage.offset * .001;
     const DWORD now = GetTickCount();
+    const bool sfx = stage.album.sound;
+    const int choices = g.bonus, returns = g.returns, links = g.links;
     auto advance = [&](double age) {
         g.tick((seconds - age) * g.tempo() / 60, stage.lean, stage.tracked, host.lean());
     };
@@ -126,6 +154,7 @@ void App::playInput() {
         setControls(event);
         int key = event.key;
         if (key == VK_ESCAPE) {
+            feedback.stop();
             if (!music.stop())
                 throw std::runtime_error("Audio stop failed");
             stage.paused = false;
@@ -156,8 +185,17 @@ void App::playInput() {
         advance((now - event.time) * .001);
         if (event.released)
             g.release(lane);
-        else
-            g.pressMask(chord(host.presses, i));
+        else {
+            const auto before = g.hits;
+            unsigned lanes = chord(host.presses, i);
+            g.pressMask(lanes);
+            if (sfx)
+                for (int keyLane = 0; keyLane < 4; ++keyLane) {
+                    const auto& hit = g.hits[keyLane];
+                    if ((lanes & (1u << keyLane)) && hit.grade < 3 && hit.beat != before[keyLane].beat)
+                        feedback.hit(hit.grade, keyLane, hit.chain, g.route);
+                }
+        }
         if (g.over()) {
             finish();
             return;
@@ -165,6 +203,14 @@ void App::playInput() {
     }
     if (!stage.paused) {
         advance(0);
+        if (sfx && !g.over()) {
+            if (g.bonus != choices)
+                feedback.choose(g.route);
+            if (g.returns != returns)
+                feedback.highFive(g.route);
+            if (g.links != links)
+                feedback.link(g.route);
+        }
         if (g.over())
             finish();
     }
@@ -206,7 +252,11 @@ void App::update() {
         return;
     }
     if (stage.mode == Menu) {
-        if (host.click && !stage.help && !stage.studio && !stage.diagnostic) {
+        if (host.click && !stage.albumOpen && !stage.help && !stage.studio && !stage.diagnostic) {
+            if (Stage::albumButton(host.landscape).contains(*host.click)) {
+                menu(VK_F8);
+                return;
+            }
             if (Stage::avatarButton(host.landscape).contains(*host.click)) {
                 menu('M');
                 return;
@@ -216,13 +266,13 @@ void App::update() {
                 return;
             }
         }
-        if (!host.dropped.empty())
+        if (!host.dropped.empty() && !stage.albumOpen)
             importFiles(host.dropped);
         importer.update(stage.library, log);
     }
     auto view = [&] {
-        return std::make_tuple(stage.mode, stage.help, stage.diagnostic, stage.studio, stage.library.active,
-                               stage.library.queued);
+        return std::make_tuple(stage.mode, stage.albumOpen, stage.help, stage.diagnostic, stage.studio,
+                               stage.library.active, stage.library.queued);
     };
     for (const auto& event : host.presses) {
         int key = event.key;
@@ -254,6 +304,7 @@ void App::loop() {
         try {
             update();
         } catch (const std::exception&) {
+            feedback.stop();
             bool stopped = music.stop();
             stage.mode = Menu;
             stage.paused = stage.library.queued = false;
@@ -279,7 +330,7 @@ void App::loop() {
             nextPreview = before + std::chrono::milliseconds(33);
         }
         auto label = L"Orbit Pop｜" + xr.detail + (host.active() ? L"" : L"｜入力待ち") +
-                     (unsaved ? L"｜未保存" : L"");
+                     ((unsaved || albumUnsaved) ? L"｜未保存" : L"");
         if (label != caption) {
             caption = label;
             SetWindowTextW(host.window, caption.c_str());

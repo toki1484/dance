@@ -13,7 +13,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         exe.resize(GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size())));
         fs::current_path(fs::path(exe).parent_path());
         const auto local = _wgetenv(L"LOCALAPPDATA");
-        auto folder = (local ? fs::path(local) : fs::temp_directory_path()) / L"OrbitPop";
+        auto folder = (local ? fs::path(local) : fs::temp_directory_path()) / L"OrbitPop2";
         fs::create_directories(folder);
         storage::InstanceLock lock(folder);
         if (!lock) {

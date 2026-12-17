@@ -1,4 +1,5 @@
 #pragma once
+#include "game/reaction.hpp"
 #include "render/render.hpp"
 #include <filesystem>
 #include <fstream>
@@ -44,6 +45,8 @@ struct Avatar {
     float height = 1;
     vec3 center{};
     std::array<vec3, 2> ankles{};
+    // Model left, then model right (the high-five hand), before the stage offset.
+    std::array<vec3, 2> hands{};
 
     Avatar() = default;
     Avatar(const Avatar&) = delete;
@@ -51,7 +54,8 @@ struct Avatar {
     Avatar(Avatar&&) = default;
     Avatar& operator=(Avatar&&) = default;
     void load(std::filesystem::path path);
-    void pose(float beat, int song, Placement placement = {}, float energy = 0.f, float jump = 0.f);
+    void pose(float beat, int song, Placement placement = {}, float energy = 0.f, float jump = 0.f,
+              const Reaction& reaction = {});
     void uploadPose() const;
     void draw(Renderer& renderer, bool outline) const;
 
@@ -86,7 +90,7 @@ struct Avatar {
     std::vector<Rest> restPoints;
     std::array<std::vector<Delta>, Count> morphs;
     std::array<bool, Count> binary{};
-    void applyExpressions(float beat, float energy, float jump);
+    void applyExpressions(float beat, float energy, float jump, const Reaction& reaction);
 
     std::map<int, Image> images;
     std::vector<size_t> order;

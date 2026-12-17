@@ -1,0 +1,100 @@
+#include "game/duet.hpp"
+#include <cassert>
+#include <limits>
+
+int main() {
+    Game g;
+    Duet scene;
+    auto frame = [&](float time, float lean, bool paused = false) {
+        return scene.sample(g, time, lean, true, paused, false);
+    };
+    auto menu = scene.sample(g, 0, -25, false, false, false);
+    assert(menu.gaze < -.8f && menu.route == 0 && menu.choice == 0);
+    g.tick(10, 0);
+    assert(frame(1, 25).choice == 1);
+    assert(frame(1.1f, 25).gaze > .9f);
+    assert(frame(1.3f, -25, true).gaze > .9f);
+    g.tick(12, 25);
+    assert(g.route == 1 && g.score == 1500 && g.goal() == 2);
+    assert(frame(2, 25).route == 1);
+    g.tick(12.1, -25);
+    assert(g.route == 1 && g.bonus == 1);
+    g.judge(1, 0);
+    g.judge(0, 1);
+    g.judge(3, 2);
+    assert(g.progress == 1 && g.combo == 0);
+    g.tick(13, 0);
+    assert(frame(3, 0).cheer > 0 && !frame(3, 0).choice);
+    g.judge(0, 0);
+    assert(g.score == 5100 && g.links == 1 && g.linkAt == 13 && !g.linking());
+    assert(frame(3.1f, 0).perfect == 1);
+    g.judge(0, 2);
+    assert(g.links == 1);
+    g.tick(16, 0);
+    g.tick(16.3, 0);
+    assert(g.returns == 1 && frame(4, 0).highFive > .95f);
+    g.tick(20, 0);
+    assert(frame(5, 0).highFive == 0);
+    g.tick(28, 0, false, -25);
+    assert(g.route == -1 && g.goal() == 3 && g.linking() && !g.progress);
+    g.judge(1, 0);
+    g.judge(2, 0);
+    g.judge(3, 0);
+    assert(!g.progress && g.links == 1);
+    for (int i : {2, 0, 1})
+        g.judge(i, 1);
+    assert(g.links == 2 && g.progress == 3);
+    g.tick(32, 0, false, 0);
+    assert(g.returns == 2);
+    g.tick(44, -24);
+    assert(g.linking() && g.progress == 0);
+    g.tick(60, 0);
+    assert(!g.linking() && g.route == -1);
+    g.tick(76, std::numeric_limits<float>::quiet_NaN());
+    assert(g.bonus == 3 && std::isfinite(frame(6, NAN).gaze));
+    g.start(1);
+    assert(!g.links && !g.route && !g.linking());
+    g.notes.clear();
+    g.musicEnd = 7.6;
+    g.prepareGates();
+    assert(g.gate == 6);
+    g.tick(6, 25);
+    g.tick(7, 0);
+    assert(g.bonus == 1 && g.returns == 1);
+    for (int i = 0; i < 9; ++i)
+        g.judge(1, 2);
+    g.judge(3, 1);
+    assert(!g.starClear());
+    g.tick(g.finishBeat, 0);
+    assert(g.starClear());
+    g.hp = 0;
+    assert(!g.starClear());
+
+    g.start(1);
+    g.notes = {{4, 0}, {4, 1}, {4, 3}, {4.5, 0}, {5, 1, false, 1.5}, {6, 3}};
+    g.tick(4, 0);
+    g.pressMask(11);
+    assert(g.strokes[1].lanes == 3 && g.strokes[0].lanes == 8);
+    g.tick(4.5, 0);
+    g.press(0);
+    auto contact = frame(7, 0);
+    assert(contact.touch[0] == Game::Stroke::contact && contact.touch[1] == Game::Stroke::contact);
+    assert(g.combo == 4 && g.strokes[1].at == 4);
+    g.tick(5, 0);
+    g.press(1);
+    assert(g.holding(1) && g.strokes[1].at == 5 && g.strokes[1].lanes == 2);
+    g.tick(6, 0);
+    g.press(2);
+    assert(g.grade == 3 && g.strokes[0].at == 4 && frame(8, 0).touch[0] < 0);
+    g.tick(6.5, 0);
+    assert(g.strokes[1].at == 5 && !g.holding(1));
+    g.start(2);
+    assert(!g.strokes[0].lanes && !g.strokes[1].lanes);
+    g.notes.clear();
+    g.tick(g.finishBeat, 0);
+    g.live.total = 3001;
+    g.live.successes = 2700;
+    assert(!g.starClear() && g.live.overallLabel() == "89.9%");
+    g.live.total = 3000;
+    assert(g.starClear() && g.live.overallLabel() == "90%");
+}

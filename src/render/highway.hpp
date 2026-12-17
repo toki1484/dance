@@ -44,17 +44,6 @@ struct Highway : Concert {
     vec3 point(float lane, float t) const {
         return {(lane - 1.5f) * Flight::spread(t, wide), Flight::y(t, wide), Flight::z(t, wide)};
     }
-    // Reserve space for both eyes (up to 64 mm off centre at 350 mm)
-    // and the same 25-degree lower boundary used by the vertex shader.
-    vec2 room(vec3 p) const {
-        float z = std::max(0.f, p.z);
-        return {half() - std::abs(p.x) - (half() + 64) * z / 350.f, p.y + 68.04f - z / .46631f};
-    }
-    void halo(Batch& batch, vec3 p, float w, float h, Color c, float opacity) {
-        auto space = room(p);
-        if (space.x > 0 && space.y > 0)
-            batch.halo(p, std::min(w, space.x), std::min(h, space.y), c, opacity);
-    }
     void track() {
         auto left = [&](float t) { return point(-.5f, t); };
         auto right = [&](float t) { return point(3.5f, t); };
@@ -67,7 +56,7 @@ struct Highway : Concert {
             bool edge = i == 0 || i == 12;
             float lane = -.5f + i / 3.f;
             float w = edge ? .32f : i % 3 ? .12f : .22f;
-            auto color = rgba(edge ? 0x9dddfc : 0xd4cdff, edge ? .76f : i % 3 ? .115f : .34f);
+            auto color = rgba(edge ? routeColor(0x9dddfc) : 0xd4cdff, edge ? .76f : i % 3 ? .115f : .34f);
             road.line(point(lane, 0), point(lane, 1), w, color);
             road.line(point(lane, 1), end(lane), w, color);
         }
@@ -81,13 +70,13 @@ struct Highway : Concert {
             vec3 c = point(i + .5f, 1 + dh), d = point(i - .5f, 1 + dh);
             a.z = b.z = c.z = d.z = Flight::keyboardZ;
             road.quad(a, b, c, d, rgba(0x120f31, .95f));
-            road.line(a, b, .62f, rgba(0xcc75ff));
-            road.line(c, d, .44f, rgba(0x8e68ff));
+            road.line(a, b, .62f, rgba(jewel(routeColor(0xcc75ff), i * 2)));
+            road.line(c, d, .44f, rgba(routeColor(0x8e68ff, 1)));
             road.line(a, d, .28f, rgba(0xb197ff));
             if (i == 3)
                 road.line(b, c, .43f, rgba(0xff96ff));
             auto p = point(i, 1);
-            halo(accents, p, Flight::spread(1, wide) * 1.22f, 7.5f, 0xb535ff, .31f);
+            halo(accents, p, Flight::spread(1, wide) * 1.22f, 7.5f, routeColor(0xb535ff), .31f);
         }
     }
 
@@ -195,6 +184,62 @@ struct Highway : Concert {
                 diamond(bars, at(k, 0), halfW * .047f, h * .45f, 1, rgba(0xe69a00));
         halo(accents, center, width * 1.2f, h * 3.4f, hold ? 0xffad1d : 0x6764ff, hold ? .57f : .36f);
     }
+    // BEAT splits the struck bar along the stroke. The two cut faces
+    // hinge towards the viewer behind the next playable note head.
+    void slice(int lane, float age, bool perfect) {
+        const float t = age / (perfect ? .34f : .27f);
+        if (t >= 1)
+            return;
+        vec3 p = point(lane, 1);
+        float sign = lane < 2 ? 1.f : -1.f;
+        float power = perfect ? 1.f : .7f;
+        float rise = 1.f - (1.f - t) * (1.f - t);
+        float alpha = (1.f - smoothstep(.19f, 1.f, t)) * power;
+        float w = .46f * Flight::spread(1, wide), h = wide ? 2.55f : 1.98f;
+        for (int side : {-1, 1}) {
+            float turn = side * rise * (wide ? .29f : .54f);
+            auto vertex = [&](float x, float y) {
+                // x=0 is the exposed diagonal edge, x=1 the original end.
+                float u = mix(sign * y * h * .56f, side * w, x);
+                float v = h * y;
+                float scale = 1 - .68f * rise;
+                vec3 q = p + vec3((u * cosf(turn) - v * sinf(turn)) * scale,
+                                  (u * sinf(turn) + v * cosf(turn)) * scale, 0);
+                q.x += side * (wide ? 12.f : 3.9f) * rise;
+                q.y += (side * sign < 0 ? 6.f : 10.f) * rise;
+                q.z += (6.f - x * 4.f) * rise;
+                q.z = std::min(q.z, .46631f * (q.y + 67.f));
+                return q;
+            };
+            auto a = vertex(0, -1), b = vertex(1, -1), c = vertex(1, 1), d = vertex(0, 1);
+            vec3 depth = vec3(0, -.9f, -1.25f);
+            targets.quad(a, b, b + depth, a + depth, rgba(0x2835ae, alpha));
+            targets.fade(a, b, c, d, rgba(0x2335be, alpha), rgba(0x11eaff, alpha));
+            targets.tri(a, d, c, rgba(0xfaffff, .77f * alpha));
+            targets.line(b, c, .4f, rgba(snow, alpha));
+            glow.line(a, d, 1.4f, rgba(aqua, alpha));
+            glow.line(a, d, .68f, rgba(snow, alpha));
+            halo(glow, d, 6, 5, aqua, .71f * alpha);
+        }
+        // A tapered cyan blade with two thinner afterimages. The low
+        // endpoint recedes so it stays above the tilted display boundary.
+        vec3 blade(sign * (wide ? 24.f : 12.f), (wide ? 25.f : 19.f) * power, 8.f * power);
+        vec3 start = p - vec3(sign * (wide ? 6.f : 3.8f), 4.5f, 1.f);
+        for (int i = 0; i < (perfect ? 3 : 1); ++i) {
+            float fade = alpha * (i ? .49f : 1.f);
+            auto a = start + X * (sign * i * .86f) + blade * (t * t * .56f);
+            auto b = start + blade * (.66f + .34f * rise - .07f * i) - X * (sign * i * 2.1f);
+            auto mid = mix(a, b, .38f);
+            auto edge = vec3(1, -sign * .56f, 0) * (i ? .44f : 1.27f) * power;
+            if (!i)
+                front.quad(a, mid + edge * 1.4f, b, mid - edge * 1.4f, rgba(0x0b225c, .88f * fade));
+            glow.quad(a, mid + edge, b, mid - edge, rgba(aqua, fade));
+            glow.line(a, b, i ? .24f : .6f, rgba(white, fade));
+            halo(glow, b, 6, 5, ice, .55f * fade);
+            if (!i)
+                sparkle(glow, b, 2.32f, white, fade);
+        }
+    }
     void fireworks(const Game& g) {
         float f = float(g.beat - g.fever);
         if (f < 2) {
@@ -202,14 +247,14 @@ struct Highway : Concert {
                 vec3 origin(0, wide ? 23.f : 17.f, -21.f);
                 float a = circleRad * i / 40;
                 auto axis = radial(a + f * .05f), v = vec3(-axis.y, axis.x, 0);
-                auto hue = lanes[i % 4];
+                auto hue = jewel(routeColor(lanes[i % 4], i), i / 5);
                 lights.tri(origin + axis * 14.f, origin + axis * 117.f + v * 5.f,
                            origin + axis * 117.f - v * 5.f, rgba(hue, .2f * expf(-f * 2)));
                 float u = (f + i * .014f) / 2.5f;
                 auto p = origin + axis * (14.f + (wide ? 103 : 55) * u) + Z * (u * 40);
-                if (std::abs(p.x) > 17 && p.y > -26) {
+                if (std::abs(p.x) > 17 && p.y > -26 && p.y < 46 && room(p).x > 2) {
                     diamond(glow, p, 1.6f, 1.9f, .48f, rgba(hue, 1 - u));
-                    glow.halo(p, 6, 6, hue, .63f * (1 - u));
+                    halo(glow, p, 6, 6, hue, .63f * (1 - u));
                 }
             }
         }
@@ -227,37 +272,50 @@ struct Highway : Concert {
             float w = Flight::spread(1, wide);
             Color hue = hit.grade == 3   ? 0xff3c6d
                         : holding        ? lemon
-                        : hit.grade == 0 ? ice
+                        : hit.grade == 0 ? routeColor(ice)
                         : hit.grade == 1 ? mint
                                          : iris;
-            float mult = hit.grade == 0 ? 1 : .7f;
+            bool cut = fx.route > 0 && !holding && hit.grade != 3;
+            float mult = (hit.grade == 0 ? 1 : .7f) * (cut ? .42f : 1.f);
             halo(glow, p, w * 1.15f, 17, hue, .55f * energy * mult);
-            halo(glow, p, w * .51f, 5, white, .67f * energy);
+            halo(glow, p, w * .51f, 5, white, .67f * energy * mult);
             halo(glow, p, w * 1.41f, 1.19f, hue, .7f * energy);
             if (hit.grade == 3)
                 continue;
+            if (cut)
+                slice(i, age, hit.grade == 0);
             auto top = p + vec3(0, 34, 9);
             float beam = std::min(w * .76f, room(top).x);
             glow.fade(p - X * w * .48f, p + X * w * .48f, top + X * beam, top - X * beam,
-                      rgba(hue, .67f * energy * mult), rgba(hue, 0));
+                      rgba(hue, .47f * energy * mult), rgba(hue, 0));
             for (int k = 0; k < 3; k++) {
                 float r = (4 + 14 * t + k * 2.7f) * size;
                 auto center = p + vec3(0, 1 + 8 * t, 1 + 3 * t);
                 auto space = room(center);
-                diamond(glow, center, std::min(r, space.x), std::min(r * .55f, space.y), .045f,
-                        rgba(hue, energy * .87f));
+                auto c = rgba(jewel(hue, k * 2), energy * .87f);
+                float radius = std::min(r, space.x), h = std::min(r * .55f, space.y);
+                if (fx.route > 0 && !hit.grade)
+                    glow.ring(center, radius, .38f, c, 36, 0, h / radius);
+                else
+                    diamond(glow, center, radius, h, .045f, c);
             }
             for (int k = 0; k < (hit.grade == 0 ? 22 : 13); k++) {
                 float a = 3.14159f * (k * .618034f - floorf(k * .618034f));
                 float d = (6 + t * (14 + (k * 7) % 28)) * size;
                 vec3 q = p + vec3(cosf(a) * d, sinf(a) * d * 1.26f - 11 * t * t, (3 + float(k % 13)) * t);
-                auto col = k % 3 == 1 ? snow : hue;
+                auto col = k % 3 == 1 ? snow : jewel(hue, k);
                 auto space = room(q);
                 float visible = clamp(std::min(space.x, space.y) / 3.f, 0.f, 1.f);
                 if (visible <= 0)
                     continue;
                 float fade = energy * visible, scale = size * visible;
-                if (k % 3 == 0)
+                if (cut && k % 3 == 1) {
+                    auto dir = radial(a) * scale;
+                    vec3 edge(-dir.y * .7f, dir.x * .7f, 0);
+                    glow.tri(q + dir * 2.6f, q - dir + edge, q - dir - edge, rgba(col, fade));
+                } else if (fx.route < 0 && !hit.grade && !holding && k % 7 == 2)
+                    emblem(glow, q, 2.17f * scale, true, fade);
+                else if (k % 3 == 0)
                     sparkle(glow, q, (2.4f - 1.5f * t) * scale, col, fade);
                 else
                     diamond(glow, q, (.7f + .5f * sinf(k * 9)) * scale, 1.3f * scale, .96f, rgba(col, fade));

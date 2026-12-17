@@ -77,6 +77,7 @@ struct Track {
         play.difficulty = game.difficulty;
         play.localBpm = analysis.bpm;
         play.musicEnd = 4 + duration * play.localBpm / 60;
+        play.prepareGates();
         play.finishBeat = play.musicEnd + play.localBpm / 60;
         play.notes = analysis.charts.at(play.difficulty);
         game = std::move(play);

@@ -154,12 +154,40 @@ struct Game {
     std::array<double, 4> expired{-10, -10, -10, -10};
     struct Hit {
         double beat = -10;
-        int grade = 3;
+        int grade = 3, chain = 0;
     };
     std::array<Hit, 4> hits{};
+    struct Stroke {
+        double at = -10;
+        unsigned lanes = 0;
+        int route = 0;
+        static constexpr double contact = .5, duration = 1.25;
+    };
+    std::array<Stroke, 2> strokes{};
+    void volley(int lane) {
+        // The performer's right hand is on the viewer's left. Chords on
+        // the same side converge on one palm. Never restart a swing halfway.
+        auto& strike = strokes[lane < 2 ? 1 : 0];
+        if (beat - strike.at >= .93)
+            strike = {beat, 1u << lane, route};
+        else if (beat - strike.at < .1)
+            strike.lanes |= 1u << lane;
+    }
     // A head phrase starts at a side target and resolves at the centre.
     // If the side was hit with a key, releasing that key counts as centre.
-    int gate = 12, side = -1;
+    int gate = 12, route = 0; // Left = LOVE, right = BEAT. Last choice is the finale.
+    double chosenAt = -10, linkAt = -10, linkUntil = -10;
+    int progress = 0, links = 0;
+    int goal() const { return route < 0 ? 3 : 2; }
+    bool linking() const { return route && beat < linkUntil && progress < goal(); }
+    bool starClear() const {
+        return over() && !failed() && live.total && 10LL * live.successes >= 9LL * live.total;
+    }
+    // Give even a three-second import a choice within the recording.
+    void prepareGates() {
+        if (musicEnd < 16.5)
+            gate = std::clamp(int(musicEnd - 4.5), 6, 12);
+    }
     int home = 0, returns = 0, headPoints = 0, headSide = 0;
     bool manualHome = false;
     static constexpr float sideMM = 18, homeMM = 7;
@@ -199,7 +227,20 @@ struct Game {
         hitLane = lane;
         counts[g]++;
         live.record(g, beat);
-        hits[lane] = {beat, g};
+        hits[lane] = {beat, g, g == 3 ? 0 : combo + 1};
+        // Only completed judgements count, including the tail of a hold.
+        // LOVE builds a streak. BEAT collects perfect timings in any order.
+        if (linking()) {
+            if (route < 0)
+                progress = g == 3 ? 0 : progress + 1;
+            else if (g == 0)
+                ++progress;
+            if (progress == goal()) {
+                ++links;
+                linkAt = beat;
+                score += 1000;
+            }
+        }
         if (g == 3) {
             hp = std::max(0, hp - 10);
             combo = 0;
@@ -235,10 +276,8 @@ struct Game {
     void headBeat(float lean, bool tracked, int manual) {
         if (!tracked)
             loseTracking();
-        while (gate < beat - headWindow) {
+        while (gate < beat - headWindow)
             gate += 16;
-            side = -side;
-        }
         if (home) {
             if (beat > home + headWindow) {
                 home = 0;
@@ -255,19 +294,22 @@ struct Game {
         if (gate >= musicEnd || std::abs(beat - gate) > headWindow)
             return;
         const float position = manual ? float(manual) : lean;
-        if ((!manual && !tracked) || !std::isfinite(position) || position * side < sideMM)
+        if ((!manual && !tracked) || !std::isfinite(position) || std::abs(position) < sideMM)
             return;
         score += 1500;
         ++bonus;
         flash = beat;
         headPoints = 1500;
-        headSide = side;
-        if (gate + 4 < musicEnd) {
-            home = gate + 4;
+        route = headSide = position < 0 ? -1 : 1;
+        chosenAt = beat;
+        linkUntil = std::min(musicEnd, gate + 16 - headWindow);
+        progress = 0;
+        int back = std::min(gate + 4, int(musicEnd - .5));
+        if (back > gate) {
+            home = back;
             manualHome = manual != 0;
         }
         gate += 16;
-        side = -side;
     }
     void tick(double b, float lean, bool tracked = true, int manual = 0) {
         if (over())
@@ -359,6 +401,8 @@ struct Game {
             return;
         }
         int g = nearest->lane != lane ? 3 : diff <= .045001 ? 0 : diff <= .090001 ? 1 : 2;
+        if (g != 3)
+            volley(lane);
         if (nearest->duration > 0 && g != 3) {
             // Show the hit immediately, but count the note only once, at its tail.
             nearest->holding = true;

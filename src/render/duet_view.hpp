@@ -1,0 +1,210 @@
+#pragma once
+#include "volley.hpp"
+#include "game/duet.hpp"
+#include "storage/album.hpp"
+
+struct DuetView : Volley {
+    Game game;
+    Album album;
+    Duet duet;
+    Reaction response;
+    unsigned addedMedals = 0;
+    int albumIndex = 0;
+    bool albumOpen = false, tracked = false;
+    float lean = 0;
+    static std::string digits(int n, int count = 2) {
+        auto str = std::to_string(n);
+        return std::string(std::max(0, count - int(str.size())), '0') + str;
+    }
+    void panel(float x, float y, float w, float h, Color color = iris) {
+        front.pill({x, y, 0}, w, h, rgba(color, .62f), 2.8f);
+        front.pill({x, y, 0}, w - .54f, h - .54f, rgba(0x10142f, .95f), 2.6f);
+    }
+    void title(const std::string& name, float x, float y, float size, Color a, Color b, float slant = .16f) {
+        text.label(name, x, y - .74f, size, 0x22184f, 0, slant);
+        size_t first = text.vertices.size();
+        text.label(name, x, y, size, white, 0, slant);
+        for (size_t i = first; i < text.vertices.size(); i++) {
+            auto& v = text.vertices[i];
+            v.color = mix(rgba(a), rgba(b), clamp(.5f + (v.p.y - y) / size, 0.f, 1.f));
+        }
+    }
+    static constexpr Color love = 0xff78aa, electric = 0x5ff7ff;
+    static constexpr Color stampColors[] = {love, electric, gold};
+    static bool prism(unsigned bits) { return (bits & (loveMedal | beatMedal)) == (loveMedal | beatMedal); }
+    const char* albumKey() const { return ps5() ? "R3" : pad() ? "RS" : "F8"; }
+    const char* soundKey() const { return ps5() ? "L3" : pad() ? "LS" : "F3"; }
+    void stamp(int type, float x, float y, float r, bool earned, bool fresh = false) {
+        vec3 p(x, y, 0);
+        Color c = earned ? stampColors[type] : 0x66638b;
+        front.ring(p, r, r, rgba(earned ? 0x332049 : 0x1f2042));
+        front.ring(p, r, .12f * r, rgba(c));
+        if (earned)
+            glow.halo(p, 1.9f * r, 1.9f * r, c, fresh ? .25f + .2f * pulse : .14f);
+        if (type == 0)
+            front.heart(p, r * .62f, c);
+        else if (type == 1) {
+            auto point = [&](float dx, float dy) { return p + r * vec3(dx, dy, 0); };
+            front.tri(point(.16f, .83f), point(-.55f, -.10f), point(.20f, -.10f), rgba(c));
+            front.tri(point(-.16f, -.83f), point(.55f, .10f), point(-.20f, .10f), rgba(c));
+        } else {
+            auto v = [&](int i) {
+                return p + radial(circleRad * (.25f + i * .1f)) * r * (i % 2 ? .33f : .72f);
+            };
+            for (int i = 0; i < 10; ++i)
+                front.tri(p, v(i), v(i + 1), rgba(c));
+        }
+    }
+    void stampRow(float x, float y, float r, unsigned bits, unsigned added = 0) {
+        for (int i = 0; i < 3; ++i)
+            stamp(i, x + (i - 1) * r * 2.62f, y, r, bits & (1u << i), added & (1u << i));
+    }
+
+    // One column per medal. A recording shares its progress across all levels.
+    void albumPanel() {
+        const float left = wide ? -36 : 0;
+        float body = wide ? 1.18f : 1.f;
+        auto at = [&](float x) { return left + x * body; };
+        panel(left, 0, 64 * body, 125, iris);
+        title("LIVE ALBUM", at(-9), 54, 4.75f * body, love, snow);
+        text.label(std::to_string(album.total()) + " / 30", at(19), 54, 3.65f * body, gold);
+        front.pill({left, 48, 0}, 56 * body, 1.15f, rgba(0x373663));
+        float bar = 56 * body * album.total() / 30;
+        front.pill({left - 28 * body + bar / 2, 48, 0}, bar, 1.15f, rgba(gold));
+        text.label("TRACK", at(-16), 42, 2.37f * body, lilac);
+        for (int i = 0; i < 3; ++i) {
+            const char* name[] = {"LOVE", "BEAT", "90%"};
+            text.label(name[i], at(7 + i * 9), 42, 2.21f * body, stampColors[i]);
+        }
+        for (int i = 0; i < 10; ++i) {
+            float y = 35.f - i * 7.65f;
+            unsigned bits = album.medals(i);
+            bool focused = albumIndex == i;
+            front.pill({left, y, 0}, 58 * body, 6.86f,
+                       rgba(focused ? 0x45357d
+                            : i % 2 ? 0x191938
+                                    : 0x232247),
+                       1.25f);
+            if (focused)
+                front.pill({at(-28.7f), y, 0}, .8f, 5, rgba(ice));
+            text.label(digits(i + 1), at(-25), y, 2.22f * body, prism(bits) ? gold : lilac);
+            text.label(songs[i].title, at(-10), y, 2.76f * body, focused ? ice : snow);
+            for (int j = 0; j < 3; ++j)
+                stamp(j, at(7 + j * 9), y, 2.57f, bits & (1u << j));
+        }
+        text.jp(U"両ルートでクリアするとプリズム解放", left, -42.3f, 2.27f * body, gold);
+        text.jp(U"上下で選曲　決定で選曲画面へ", left, -49, 2.15f * body, snow);
+        text.label(std::string(albumKey()) + "   BACK      " + soundKey() +
+                       (album.sound ? "   SFX ON" : "   SFX OFF"),
+                   left, -56, 2.37f * body, ice);
+        if (!wide)
+            return;
+        float x = 51.f;
+        panel(x, 0, 82, 109, iris);
+        title(songs[albumIndex].title, x, 44, 5.1f, ice, snow);
+        unsigned bits = album.medals(albumIndex);
+        for (int i = 0; i < 3; ++i) {
+            float y = 28 - 18 * i;
+            stamp(i, x - 30, y, 5.4f, bits & (1u << i));
+            text.label(i == 0   ? "LOVE"
+                       : i == 1 ? "BEAT"
+                                : "STAR",
+                       x - 14, y + 3, 3.9f, stampColors[i], 0, .12f);
+            text.jp(i == 0   ? U"左を選んで完走"
+                    : i == 1 ? U"右を選んで完走"
+                             : U"正答率９０％以上で完走",
+                    x + 5, y - 3.7f, 2.82f, snow);
+            text.label(bits & (1u << i) ? "GET" : "---", x + 26, y + 3, 3.2f,
+                       bits & (1u << i) ? gold : lilac);
+        }
+        front.pill({x, -28, 0}, 66, 11, rgba(prism(bits) ? 0x634998 : 0x2c2652), 2);
+        text.label(prism(bits) ? "PRISM   /   UNLOCKED" : "PRISM   /   LOVE + BEAT", x, -28, 3.46f,
+                   prism(bits) ? gold : lilac);
+        text.jp(U"最後に選んだルートのメダルを獲得", x, -41, 2.72f, snow);
+        text.jp(U"マイ曲のメダルは選曲画面で確認", x, -47, 2.34f, lilac);
+    }
+
+    // A fixed panel-plane rail stays readable as the viewer leans. Both
+    // targets are valid; the location of the marker previews the decision.
+    void headRail() {
+        auto& g = game;
+        const float scale = wide ? 1.f : .667f, y = wide ? 61.2f : 63.25f;
+        const bool home = g.home != 0;
+        double remaining = (home ? g.home : g.gate) - g.beat;
+        bool hit = g.beat - g.flash < 1.12;
+        bool cue = !hit && (home || g.gate < g.musicEnd) && remaining <= 4;
+        int side = lean >= Game::sideMM ? 1 : lean <= -Game::sideMM ? -1 : 0;
+        int route = cue && !home ? side : g.route;
+        Color accent = route < 0 ? love : route > 0 ? electric : lilac;
+        auto point = [&](float x, float dy = 0) { return vec3(x * scale, y + dy * scale, 0); };
+        bool link = g.beat - g.linkAt < 2;
+        panel(0, y, 90 * scale, 10.1f * scale, hit ? gold : cue ? accent : 0x7463cf);
+        front.pill(point(0), 42 * scale, .77f * scale, rgba(0x726da0));
+        for (int i : {-1, 0, 1}) {
+            auto mark = point(i * 18);
+            bool goal = cue && (home ? i == 0 : i != 0);
+            bool inside = i == 0 ? std::abs(lean) <= Game::homeMM : i == side;
+            Color c = i < 0 ? love : i > 0 ? electric : gold;
+            if (goal) {
+                float span = i ? 5.88f : 11.76f;
+                front.pill(mark, span * scale, 6.45f * scale, rgba(c, inside ? .56f : .23f), 1.5f * scale);
+                front.ring(mark, (3.1f + .33f * float(remaining)) * scale, .39f * scale, rgba(c));
+                glow.halo(mark, 11 * scale, 7 * scale, c, inside ? .55f : .23f);
+            } else
+                front.ring(mark, 1.1f * scale, .44f * scale, rgba(c));
+        }
+        auto cursor = point(21 * std::clamp(lean / 25.f, -1.f, 1.f));
+        front.ring(cursor, 2.72f * scale, 2.72f * scale, rgba(white));
+        front.pill(cursor, 4.65f * scale, 3.65f * scale, rgba(0x15143a));
+        for (int i : {-1, 1}) {
+            front.pill(cursor + X * (.92f * i * scale), .66f * scale, 1.55f * scale, rgba(accent));
+            front.pill(cursor + X * (2.74f * i * scale), 1.05f * scale, 2.37f * scale, rgba(accent));
+        }
+        auto tag = [&](int i, const std::string& label, Color c) {
+            text.label(label, i * 33 * scale, y, 2.96f * scale, c, 0, .07f);
+        };
+        if (cue && !home) {
+            tag(-1, "LOVE", love);
+            tag(1, "BEAT", electric);
+        } else {
+            const char* input = tracked ? "HEAD" : ps5() ? "L1 / R1" : pad() ? "LB / RB" : "Q / E";
+            tag(-1, g.route ? (g.route < 0 ? "LOVE" : "BEAT") : input, accent);
+            tag(1,
+                hit           ? "+" + std::to_string(g.headPoints)
+                : home        ? "CENTER"
+                : link        ? "+1000"
+                : g.linking() ? std::to_string(g.progress) + " / " + std::to_string(g.goal())
+                              : "LINK " + std::to_string(g.links),
+                hit || link ? gold : snow);
+        }
+        if (cue) {
+            for (int i = 0; i < 4; i++)
+                front.pill(point((i - 1.5f) * 3.22f, -3.86f), 2.56f * scale, .72f * scale,
+                           rgba(remaining < 4 - i ? gold : 0x555273));
+        }
+        const char* left = tracked ? "LEFT" : ps5() ? "L1" : pad() ? "LB" : "Q";
+        const char* right = tracked ? "RIGHT" : ps5() ? "R1" : pad() ? "RB" : "E";
+        std::string hint;
+        if (cue && !home)
+            hint = std::string(left) + "  <   CHOOSE   >  " + right;
+        else if (hit && !g.headSide)
+            hint = "HIGH FIVE!";
+        else if (link)
+            hint = "LINK   +1,000";
+        else if (g.linking())
+            hint = std::string(g.route < 0 ? "STREAK  " : "PERFECT  ") + std::to_string(g.progress) + " / " +
+                   std::to_string(g.goal());
+        else if (home)
+            hint = "CENTER";
+        else if (g.route)
+            hint = prismActive ? "PRISM LIVE" : "LINK  x " + std::to_string(g.links);
+        else if (g.gate < g.musicEnd)
+            hint = tracked ? "HEAD   /   2 cm" : "LEAN    " + std::string(left) + "  /  " + right;
+        if (!hint.empty()) {
+            float yy = wide ? 52.15f : -64.f;
+            float h = wide ? 2.85f : 2.37f;
+            front.pill({0, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .9f));
+            text.label(hint, 0, yy, h, link || hit ? gold : cue ? snow : accent);
+        }
+    }
+};
