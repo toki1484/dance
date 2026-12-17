@@ -1,15 +1,27 @@
 #pragma once
-#include "highway.hpp"
+#include "show.hpp"
+#include "music_library.hpp"
+#include "track_label.hpp"
 enum Mode { Menu, Playing, Result };
-struct Stage : Highway {
+struct Stage : Show {
     Renderer renderer;
     Game game;
+    localmusic::Library library;
+    std::array<TrackLabel, 10> names;
+    TrackLabel& localTitle() { return names[library.index % 10]; }
+    double tempo() const {
+        if (library.active)
+            return library.track ? library.track->analysis.bpm : 120.;
+        return songs[game.id].bpm;
+    }
+    int style() const { return library.active && library.track ? int(library.track->key % 10) : game.id; }
     Mode mode = Menu;
+    bool xyna = false;
     bool pad = false, diagnostic = false, studio = false;
     Placement placement;
     bool paused = false, help = false, tracked = false;
-    int model = 0, offset = 0;
-    std::array<int, 10> records{};
+    int model = 0, offset = 0, customDefault = -1;
+    std::array<std::array<int, 10>, 3> records{};
     float lean = 0;
     Stage() {
         auto file = readFile("assets/type.png");
@@ -18,6 +30,10 @@ struct Stage : Highway {
     }
     std::string modelName() const {
         static constexpr const char* names[]{"Melo", "Seren", "Lumi"};
+        if (xyna)
+            return "XYNA";
+        if (model == customDefault)
+            return "Custom";
         return model < 3 ? names[model] : "VRM " + std::to_string(model - 2);
     }
     static std::string digits(int n, int count = 2) {
@@ -37,19 +53,158 @@ struct Stage : Highway {
             v.color = mix(rgba(a), rgba(b), clamp(.5f + (v.p.y - y) / size, 0.f, 1.f));
         }
     }
+    static Color difficultyColor(int level) {
+        constexpr Color palette[] = {lime, ice, bloom};
+        return palette[level];
+    }
+    void liveGauge() {
+        auto& live = game.live;
+        float x = wide ? -87.f : 0.f, y = wide ? 39.f : 58.f;
+        Color c = live.level == 4 ? gold : live.level >= 2 ? bloom : ice;
+        float step = wide ? 10.f : 2.52f;
+        if (wide) {
+            text.label("LIVE", x - 14.9f, y, 3.2f, c, 0, .12f);
+            text.label(difficulties[game.difficulty], x, y, 2.6f, difficultyColor(game.difficulty));
+        }
+        auto rate = live.samples ? std::to_string(live.percent()) + "%" : "--%";
+        text.label(rate, wide ? x + 14.9f : x, y, wide ? 3.7f : 2.65f, snow, 0, .1f);
+        for (int i = 0; i < 4; i++) {
+            vec3 q(x + step * (i - 1.5f), y - (wide ? 4.35f : 3.5f), 0);
+            bool active = i < live.level;
+            front.pill(q, step * .88f, wide ? 1.67f : .94f, rgba(active ? c : 0x484773));
+            if (active)
+                glow.halo(q, step * 1.35f, wide ? 5.f : 2.25f, c, .45f);
+        }
+    }
+    void difficultyPicker(float x, float y) {
+        constexpr int tracks = 10;
+        static const auto counts = [] {
+            std::array<std::array<int, 3>, tracks> r{};
+            for (int k = 0; k < tracks; k++)
+                for (int d = 0; d < 3; d++)
+                    r[k][d] = int(chart(k, d).size());
+            return r;
+        }();
+        float step = wide ? 19.6f : 16.2f;
+        for (int d = 0; d < 3; d++) {
+            bool on = game.difficulty == d;
+            Color c = difficultyColor(d);
+            vec3 q(x + (d - 1) * step, y, 0);
+            if (on)
+                glow.halo(q, step * .86f, 6, c, .43f);
+            front.pill(q, step - .95f, wide ? 7.8f : 5.7f, rgba(on ? c : 0x23254f), wide ? 1.7f : 1.1f);
+            text.label(difficulties[d], q.x, y, wide ? 2.67f : 2.13f, on ? night : lilac, 0, on ? .08f : 0.f);
+        }
+        for (int side : {-1, 1}) {
+            vec3 p(x + side * step * 1.69f, y, 0);
+            float r = wide ? 1.69f : 1.33f;
+            for (int h : {-1, 1})
+                front.line(p + side * r * .52f * Y, p - side * r * .52f * Y + h * r * X, .65f, rgba(snow));
+        }
+        float yy = y + (wide ? 7.9f : 5.26f);
+        text.jp(U"上下で難易度", x - (wide ? 14.f : 12.f), yy, wide ? 2.56f : 1.94f, snow);
+        auto count = library.active
+                         ? (library.track ? int(library.track->analysis.charts[game.difficulty].size()) : 0)
+                         : counts[game.id][game.difficulty];
+        text.label((count ? std::to_string(count) : "--") + " NOTES", x + (wide ? 14.f : 12.f), yy,
+                   wide ? 2.61f : 1.93f, difficultyColor(game.difficulty));
+    }
+    // Screen-locked like the judgement line. The tracked cursor is the
+    // only part of the gauge that moves in response to the viewer.
+    void headRail() {
+        auto& g = game;
+        int aim = g.home ? 0 : g.side;
+        double target = g.home ? g.home : g.gate;
+        float remain = float(target - g.beat), since = float(g.beat - g.flash);
+        bool hit = since < 1.1f;
+        bool cue = target < g.musicEnd && remain <= 4 && !hit;
+        if (hit)
+            aim = g.headSide;
+        const float y = wide ? 61.3f : 63.25f, span = wide ? 22.f : 14.f;
+        const float unit = wide ? 1.f : .647f;
+        bool inside = aim ? lean * aim >= Game::sideMM : std::abs(lean) <= Game::homeMM;
+        Color tone = hit || (cue && inside) ? mint : cue ? lemon : ice;
+        vec3 origin(0, y, 0);
+        float cx = std::clamp(lean / 25.f, -1.f, 1.f) * span;
+        vec3 cursor = origin + X * cx;
+        vec3 goal = origin + X * (aim * span * .86f);
+        float tag = wide ? 35.6f : 23.8f;
+        panel(0, y, wide ? 90 : 62, 10.1f * unit, cue || hit ? tone : 0x695fc7);
+        front.pill(origin, span * 2 + .8f, unit * .86f, rgba(0x64639f));
+        for (int i : {-1, 0, 1}) {
+            vec3 mark = origin + X * (i * span * .86f);
+            front.ring(mark, 1.12f * unit, .48f * unit, rgba(lilac));
+        }
+        if (cue || hit) {
+            float progress = 1 - std::clamp(remain * .25f, 0.f, 1.f);
+            // Highlight the whole valid range, including overshoot on each side.
+            float width = span * (aim ? 1 - Game::sideMM / 25.f : 2 * Game::homeMM / 25.f);
+            front.pill(goal, width, 6.45f * unit, rgba(tone, .3f), 1.25f * unit);
+            glow.halo(goal, 13 * unit, 7.8f * unit, tone, .42f);
+            front.ring(goal, (3.2f + 1.38f * (1 - progress)) * unit, .45f * unit, rgba(tone));
+            for (int i = 0; i < 4; ++i) {
+                float offset = (i - 1.5f) * 2.44f * unit;
+                front.pill({tag + offset, y - 2.59f * unit, 0}, 1.88f * unit, .68f * unit,
+                           rgba(hit || progress * 4 > i ? tone : 0x454478));
+            }
+            if (!hit && !inside) {
+                float s = goal.x > cx ? 1.f : -1.f;
+                for (int k = 0; k < 3; ++k) {
+                    float p = .25f + .19f * k + .13f * fract(beat);
+                    vec3 tip = mix(cursor, goal, p);
+                    if (std::abs(tip.x - cx) < 4 * unit || std::abs(tip.x - goal.x) < 4 * unit)
+                        continue;
+                    for (int j : {-1, 1})
+                        front.line(tip, tip + unit * vec3(-s * .9f, j * 1.02f, 0), .52f * unit, rgba(lemon));
+                }
+            }
+            if (hit) {
+                for (int i = 0; i < 12; ++i) {
+                    float a = i * circleRad / 12;
+                    vec3 p = goal + vec3(cosf(a), sinf(a) * .46f, 0) * unit * (3.f + since * 14.f);
+                    sparkle(glow, p, unit * (1.3f - .93f * since), i % 2 ? lemon : ice, 1 - since / 1.1f);
+                }
+            }
+        }
+        // A little headset marks the actual position, even between phrases.
+        front.ring(cursor, 2.82f * unit, 2.82f * unit, rgba(white));
+        front.pill(cursor, 4.65f * unit, 3.67f * unit, rgba(0x15143a));
+        for (int side : {-1, 1}) {
+            front.pill(cursor + X * (.91f * side * unit), .66f * unit, 1.55f * unit, rgba(tone));
+            front.pill(cursor + X * (2.75f * side * unit), 1.06f * unit, 2.37f * unit, rgba(tone));
+        }
+        text.label(tracked ? "HEAD"
+                   : pad   ? "LB / RB"
+                           : "Q / E",
+                   -tag, y, wide ? 2.85f : 1.94f, snow, 0, .08f);
+        std::string label = hit       ? "+" + std::to_string(g.headPoints)
+                            : cue     ? (aim < 0   ? "LEFT"
+                                         : aim > 0 ? "RIGHT"
+                                                   : "CENTER")
+                            : g.bonus ? "x " + digits(g.bonus)
+                                      : "HEAD";
+        if (!hit && !cue && !g.bonus && tracked)
+            label = "READY";
+        text.label(label, tag, y + ((cue || hit) ? .73f : 0.f) * unit, wide ? 2.9f : 1.97f, tone, 0, .08f);
+    }
     void playStats() {
         auto& g = game;
-        float progress = clamp(float(g.beat / endBeat), 0.f, 1.f);
+        liveGauge();
+        headRail();
+        float progress = clamp(float(g.beat / g.finishBeat), 0.f, 1.f);
         float ratio = clamp(g.score / (1000.f * g.notes.size()), 0.f, 1.f);
         float x = wide ? -107.f : -29.f;
-        float y = wide ? 58 : 61;
+        float y = wide ? 58 : 57.7f;
         int rank = ratio >= .94 ? 4 : ratio >= .83 ? 3 : ratio >= .67 ? 2 : ratio >= .46 ? 1 : 0;
         Color grades[] = {lime, ice, iris, bloom, lemon};
-        float w = wide ? 52.f : 21.f;
+        float w = wide ? 52.f : 16.8f;
         float left = x + (wide ? 9.4f : 4.9f);
-        front.pill({x, y, 0}, wide ? 13.5f : 6.8f, wide ? 15.f : 8.6f, rgba(0x1c214e, .91f), 1.1f);
-        text.label(std::string(1, "DCBAS"[rank]), x, y, wide ? 10.7f : 5.7f, grades[rank], 0, .1f);
-        text.label("SCORE", left + (wide ? 5.6f : 4.2f), y + (wide ? 5.65f : 3.4f), wide ? 3.f : 1.95f, snow);
+        front.pill({x, wide ? y : y - 1.4f, 0}, wide ? 13.5f : 6.8f, wide ? 15.f : 6.73f,
+                   rgba(0x1c214e, .91f), 1.1f);
+        text.label(std::string(1, "DCBAS"[rank]), x, wide ? y : y - 1.4f, wide ? 10.7f : 4.85f, grades[rank],
+                   0, .1f);
+        if (wide)
+            text.label("SCORE", left + 5.6f, y + 5.65f, 3.f, snow);
         front.pill({left + w / 2, y, 0}, w, wide ? 2.85f : 1.44f, rgba(0x565688));
         front.pill({left + w * ratio / 2, y, 0}, w * ratio, wide ? 2.85f : 1.44f, rgba(grades[rank]));
         for (int i = 0; i < 4; i++) {
@@ -58,15 +213,15 @@ struct Stage : Highway {
             if (wide)
                 text.label(std::string(1, "CBAS"[i]), loc, y + 4.4f, 2.5f, snow);
         }
-        text.label(digits(g.score, 8), left + (wide ? 16.f : 9.f), y - (wide ? 5.75f : 3.55f),
-                   wide ? 5.1f : 2.85f, snow);
-        float right = wide ? 94 : 31, lifeW = wide ? 41 : 20;
+        text.label(digits(g.score, 8), left + (wide ? 16.f : 8.4f), y - (wide ? 5.75f : 3.36f),
+                   wide ? 5.1f : 2.52f, snow);
+        float right = wide ? 94 : 31, lifeW = wide ? 41 : 14.6f;
         Color life = g.hp > 30 ? 0x74f9ac : 0xff525e;
         front.heart({right - lifeW - (wide ? 4.3f : 2.5f), y, 0}, wide ? 2.48f : 1.55f, life);
-        text.label("LIFE", right - lifeW + (wide ? 3.5f : 2.15f), y + (wide ? 4.3f : 3.24f),
-                   wide ? 3 : 1.95f);
-        text.label(std::to_string(g.hp), right - (wide ? 3.5f : 2.5f), y + (wide ? 4.3f : 3.24f),
-                   wide ? 3.8f : 2.3f);
+        if (wide)
+            text.label("LIFE", right - lifeW + 3.5f, y + 4.3f, 3.f);
+        text.label(std::to_string(g.hp), wide ? right - 3.5f : 8.94f, wide ? y + 4.3f : y,
+                   wide ? 3.8f : 2.15f);
         front.pill({right - lifeW / 2, y, 0}, lifeW, wide ? 3 : 1.92f, rgba(0x434570));
         front.pill({right - lifeW + lifeW * g.hp / 200, y, 0}, lifeW * g.hp / 100, wide ? 3 : 1.92f,
                    rgba(life));
@@ -76,18 +231,23 @@ struct Stage : Highway {
                 front.box({107 + i, 59, 0}, 1.18f, 4.25f, rgba(night));
             text.label(pad ? "START" : "P", 107, 51.8f, 2.45f, lilac);
             panel(-87, 22, 51, 16, blue);
-            text.label(songs[g.id].title, -87, 24.2f, 3.95f);
-            text.label("TRACK " + digits(g.id + 1) + "    /    " + std::to_string(songs[g.id].bpm) + " BPM",
+            if (library.active)
+                localTitle().label(-87, 24.2f, 3.85f, 46, snow);
+            else
+                text.label(songs[g.id].title, -87, 24.2f, 3.95f);
+            text.label((library.active ? "MY MUSIC" : "TRACK " + digits(g.id + 1)) + "    /    " +
+                           std::to_string(int(std::lround(tempo()))) + " BPM",
                        -87, 18.8f, 2.35f, ice);
         }
         front.box({0, 67.64f, 0}, half() * 2, .6f, rgba(0x292b55));
         front.box({half() * (progress - 1), 67.64f, 0}, half() * 2 * progress, .6f, rgba(ice));
         if (g.combo) {
-            float cx = wide ? 90 : 23.85f, cy = wide ? 13 : 44;
+            float cx = wide ? 90 : 26.4f, cy = wide ? 13 : 53.62f;
             float kick = 1 + .09f * expf(-14.f * float(g.seconds(g.beat - g.last)));
             glow.halo({cx, cy, 0}, wide ? 32 : 11, wide ? 23 : 10, 0xb335ff, .38f);
-            text.label("COMBO", cx, cy + (wide ? 12.5f : 5.2f), wide ? 4.2f : 1.96f, lilac);
-            title(std::to_string(g.combo), cx, cy, (wide ? 16.8f : 6.8f) * kick, 0xd3b6ff, white, .06f);
+            text.label("COMBO", wide ? cx : 14.4f, wide ? cy + 12.5f : cy, wide ? 4.2f : 2.24f, lilac);
+            title(std::to_string(g.combo), cx, cy, (wide ? (g.combo >= 1000 ? 13.3f : 16.8f) : 3.6f) * kick,
+                  0xd3b6ff, white, .06f);
         }
         float hitAt = g.last;
         int grade = g.grade;
@@ -96,20 +256,17 @@ struct Stage : Highway {
                 hitAt = hit.beat;
                 grade = hit.grade;
             }
-        bool bonus = g.beat - g.flash < 1.6;
         bool ready = beat < 3.98f;
-        if (ready || bonus || (grade >= 0 && g.seconds(g.beat - hitAt) < .46)) {
+        if (ready || (grade >= 0 && g.seconds(g.beat - hitAt) < .46)) {
             const char* name[] = {"PERFECT", "GREAT", "GOOD", "FAIL"};
             const Color color[] = {ice, lime, lemon, 0xff657e};
-            std::string word = bonus   ? "LEAN  +1500"
-                               : ready ? "READY  " + std::to_string(4 - int(beat))
-                                       : name[grade];
-            auto c = bonus ? lemon : ready ? ice : color[grade];
-            float age = ready || bonus ? 0 : float(g.seconds(g.beat - hitAt));
+            std::string word = ready ? "READY  " + std::to_string(4 - int(beat)) : name[grade];
+            auto c = ready ? ice : color[grade];
+            float age = ready ? 0 : float(g.seconds(g.beat - hitAt));
             float scale = 1 + .16f * expf(-age * 17);
             float h = (wide ? 6.5f : 3.55f) * scale;
             float xx = wide ? -79.f : -21.8f;
-            float yy = (wide ? -1.3f : 44.f) + age * 4;
+            float yy = (wide ? -1.3f : 49.6f) + age * 4;
             if (!wide)
                 h = 2.63f * scale;
             glow.halo({xx, yy, 0}, wide ? 32 : 13, h * 1.63f, c, .52f);
@@ -119,18 +276,69 @@ struct Stage : Highway {
             }
             title(word, xx, yy, h, c, white, .17f);
         }
-        if (g.gate < 100 && g.gate - g.beat < 3.5) {
-            float x = wide ? 89.f : 15.f, y = wide ? -9.f : -63.75f;
-            panel(x, y, 28, 5.6f, iris);
-            front.box({x, y, 0}, 24, .42f, rgba(iris));
-            front.box({x + g.side * 9, y, 0}, 4.6f, 3.25f, rgba(lemon));
-            front.ring({x + std::clamp(lean * .5f, -10.f, 10.f), y, 0}, 1.26f, 1.26f, rgba(snow), 24);
-            text.label(g.side < 0 ? "< LEAN LEFT" : "LEAN RIGHT >", wide ? x : -15, y + (wide ? 6.1f : 0.f),
-                       wide ? 3.2f : 2.36f, lemon);
+        if (!wide && library.active) {
+            text.label(difficulties[g.difficulty], -22, -64, 2.3f, ice);
+            localTitle().label(7, -64, 2.18f, 44, snow);
         } else if (!wide)
-            text.label(songs[g.id].title, 0, -64, 2.55f, lilac);
+            text.label(std::string(difficulties[g.difficulty]) + "    /    " + songs[g.id].title, 0, -64,
+                       2.3f, lilac);
     }
 
+    void importHint(float x, float y, float h) {
+        if (pad)
+            text.jp(U"LB / RB   曲リスト切替", x, y, h, ice);
+        else
+            text.jp(library.active ? U"O   曲を追加     Tab   内蔵曲" : U"O   曲を追加     Tab   マイ曲", x,
+                    y, h, ice);
+    }
+    void localList() {
+        const int page = library.index / 10 * 10;
+        const int rows = std::min(10, library.count() - page);
+        text.label("MY MUSIC", 68, 53, 4.6f, white, 0, .1f);
+        front.pill({100, 53, 0}, 23, 6.3f, rgba(0x37286b));
+        text.label(digits(library.index + 1) + " / " + digits(library.count()), 100, 53, 2.51f, ice);
+        for (int j = 0; j < rows; ++j) {
+            bool on = j + page == library.index;
+            float px = on ? 75 : 78, py = 41 - j * 9.55f;
+            if (on)
+                glow.halo({px, py, 0}, 52, 10, iris, .32f);
+            front.pill({px, py, 0}, 66, 8.5f, rgba(on ? ice : 0x171b40, on ? 1.f : .9f), 1.85f);
+            Color fg = on ? night : lilac;
+            text.label(digits(j + page + 1), px - 27, py, 2.48f, fg);
+            names[j].label(px - 2, py, 3.02f, 39, on ? night : snow);
+            auto ext = library.files[j + page].extension().u8string().substr(1);
+            for (char& ch : ext)
+                if (ch >= 'a' && ch <= 'z')
+                    ch -= 32;
+            text.label(ext, px + 25, py, 2.26f, fg);
+        }
+        if (rows < 7) {
+            float y = std::min(-13.f, 26.f - rows * 9.55f);
+            panel(78, y, 65, 19, iris);
+            text.jp(U"音楽ファイルをドロップ", 78, y + 3.4f, 2.78f, snow);
+            text.label("MP3   WAV   FLAC   OGG   M4A", 78, y - 3.8f, 2.32f, ice);
+        }
+        text.label(pad ? "D-PAD    SELECT"
+                       : (library.count() > 10 ? "<   SELECT   >      PgUp / PgDn" : "<    SELECT    >"),
+                   78, -56.6f, 2.78f, ice);
+    }
+    void localCard(float x, float cy) {
+        localTitle().label(x, cy + (wide ? 3.25f : 2.15f), wide ? 4.95f : 3.8f, wide ? 62 : 44, snow);
+        float y = cy - (wide ? 5.1f : 3.1f);
+        if (library.failed)
+            text.jp(U"読込失敗  形式と長さを確認", x, y, wide ? 2.87f : 2.05f, pink);
+        else if (!library.track)
+            text.jp(library.queued ? U"解析後にスタート" : U"曲を解析中", x, y, wide ? 2.91f : 2.05f, ice);
+        else {
+            auto seconds = int(library.track->duration);
+            text.label(std::to_string(int(std::lround(tempo()))) + " BPM", x - (wide ? 22 : 18), y,
+                       wide ? 2.79f : 2.1f, ice);
+            text.label(std::to_string(seconds / 60) + ":" + digits(seconds % 60), x - (wide ? 5 : 4), y,
+                       wide ? 2.79f : 2.1f, lilac);
+            text.label("BEST " + std::to_string(library.best(game.difficulty)), x + (wide ? 15 : 12), y,
+                       wide ? 2.8f : 2.05f, 0xffb6ed);
+        }
+    }
     void menuCard() {
         auto& song = songs[game.id];
         float x = wide ? -78 : 0, y = wide ? 31.5f : 55.6f;
@@ -149,10 +357,16 @@ struct Stage : Highway {
             sparkle(front, comet, 2.15f, snow);
             glow.halo(comet, 8, 8, ice, .86f);
         }
-        text.label("O R B I T    /    L I V E", x, y + (wide ? 15.5f : 8.3f), wide ? 2.86f : 1.9f, ice);
+        if (wide) {
+            text.label("O R B I T    /    L I V E", x, y + 15.5f, 2.86f, ice);
+            importHint(x, -57, 2.72f);
+        } else
+            importHint(x, 63.45f, 2.12f);
         title("Orbit", x - (wide ? 16.8f : 12.4f), y, wide ? 13.3f : 9.5f, 0x7fe9ff, white);
         title("Pop", x + (wide ? 21.f : 15.8f), y, wide ? 13.3f : 9.5f, 0xf585df, white);
-        if (wide) {
+        if (wide && library.active)
+            localList();
+        else if (wide) {
             text.label("TRACK  SELECT", 78, 53, 4.7f, white, 0, .1f);
             for (int j = 0; j < 10; j++) {
                 bool sel = j == game.id;
@@ -167,36 +381,46 @@ struct Stage : Highway {
             }
             text.label(pad ? "D-PAD    SELECT" : "<    SELECT    >", 78, -56.6f, 2.78f, ice);
         }
-        float cy = wide ? -.7f : -37.f;
-        panel(x, cy, wide ? 68 : 60, wide ? 23 : 17, iris);
-        text.label(song.title, x, cy + (wide ? 3 : 2.05f), wide ? 5.4f : 4.1f, snow);
-        text.label(std::to_string(song.bpm) + " BPM", x - (wide ? 15 : 12), cy - (wide ? 5 : 4),
-                   wide ? 3.14f : 2.29f, ice);
-        text.label("BEST " + std::to_string(records[game.id]), x + (wide ? 13 : 10), cy - (wide ? 5 : 4),
-                   wide ? 3.14f : 2.29f, 0xffb6ed);
+        float cy = wide ? 1.3f : -33.4f;
+        panel(x, cy, wide ? 68 : 60, wide ? 21 : 13.8f, iris);
+        if (library.active)
+            localCard(x, cy);
+        else {
+            text.label(song.title, x, cy + (wide ? 3 : 2.18f), wide ? 5.4f : 4.1f, snow);
+            text.label(std::to_string(song.bpm) + " BPM", x - (wide ? 15 : 12), cy - (wide ? 5 : 3.1f),
+                       wide ? 3.14f : 2.29f, ice);
+            text.label("BEST " + std::to_string(records[game.difficulty][game.id]), x + (wide ? 13 : 10),
+                       cy - (wide ? 5 : 3.1f), wide ? 3.14f : 2.29f, 0xffb6ed);
+        }
         if (!wide) {
             for (int s : {-1, 1})
                 text.label(s < 0 ? "<" : ">", s * 26, cy, 3.5f, ice);
-            front.pill({0, cy + 9, 0}, 24, 4.15f, rgba(0x5846ae));
-            text.label("TRACK  " + digits(game.id + 1) + " / 10", 0, cy + 9, 2.1f);
+            front.pill({0, cy + 7.5f, 0}, 24, 4.15f, rgba(0x5846ae));
+            text.label(library.active ? "MY  " + digits(library.index + 1) + " / " + digits(library.count())
+                                      : "TRACK  " + digits(game.id + 1) + " / 10",
+                       0, cy + 7.5f, 2.1f);
         }
-        float by = wide ? -24 : -51.88f;
-        front.pill({x, by - 1, 0}, wide ? 53 : 42, wide ? 12 : 7.3f, rgba(0x6b3e9a));
-        front.pill({x, by, 0}, wide ? 53 : 42, wide ? 12 : 7.3f, rgba(0xfe83d1));
-        text.label(pad ? "A   PLAY" : "ENTER   PLAY", x, by, wide ? 4.25f : 2.85f, night);
-        float keysY = wide ? -39 : -59.5f;
+        difficultyPicker(x, wide ? -22.f : -48.18f);
+        float by = wide ? -36 : -55.2f;
+        front.pill({x, by - 1, 0}, wide ? 53 : 42, wide ? 10.6f : 5.66f, rgba(0x6b3e9a));
+        front.pill({x, by, 0}, wide ? 53 : 42, wide ? 10.6f : 5.66f, rgba(0xfe83d1));
+        std::string action = pad ? "A   " : "ENTER   ";
+        action += library.failed ? "RETRY" : library.queued ? "WAIT" : "PLAY";
+        text.label(action, x, by, wide ? 4.25f : 2.49f, night);
+        float keysY = wide ? -48 : -61.f;
         text.label(std::string(pad ? "Y" : "V") + "   " + modelName(), x - (wide ? 14 : 11), keysY,
                    wide ? 3.6 : 2.35, snow);
         text.label(pad ? "X   HELP" : "F2   HELP", x + (wide ? 14 : 11), keysY, wide ? 3.6 : 2.35, snow);
     }
     void resultCard() {
-        float x = wide ? 76 : 0, y = wide ? 8 : -40;
-        panel(x, y, 63, 29, iris);
+        float x = wide ? 76 : 0, y = wide ? 8 : -41.8f;
+        panel(x, y + 2.5f, 63, 34, iris);
         auto& g = game;
         title(g.hp ? "STAGE CLEAR" : "TRY AGAIN", x, y + 10, 4.4f, g.hp ? ice : pink, snow);
         text.label(std::to_string(g.score) + " pts", x, y + 3.4f, 4.65f, snow);
-        text.label("BEST " + std::to_string(g.best) + "    LEAN " + std::to_string(g.bonus), x, y - 2, 2.24f,
-                   lilac);
+        text.label("BEST " + std::to_string(g.best) + "    HEAD " + std::to_string(g.bonus) + "    BACK " +
+                       std::to_string(g.returns),
+                   x, y - 2, 2.06f, lilac);
         const char* label[] = {"Perfect", "Great", "Good", "Fail"};
         for (int i = 0; i < 4; i++) {
             float px = x + (i - 1.5f) * 14;
@@ -205,12 +429,18 @@ struct Stage : Highway {
         }
         front.pill({x, y - 19.5f, 0}, 41, 6.7f, rgba(ice));
         text.label(pad ? "A   TRACKS" : "ENTER   TRACKS", x, y - 19.5f, 2.5f, night);
-        if (wide)
+        text.label(std::string(difficulties[g.difficulty]) + "    /    HIT  " +
+                       std::to_string(g.live.overall()) + "%",
+                   x, y + 16.3f, wide ? 2.85f : 2.45f, difficultyColor(g.difficulty));
+        if (wide && library.active)
+            localTitle().label(-78, 0, 5.6f, 68, snow);
+        else if (wide)
             title(songs[g.id].title, -78, 0, 6, ice, white);
     }
     void instructions() {
         panel(0, 0, 63, 124, iris);
-        text.jp(U"遊び方", 0, 54, 4.6f, snow);
+        text.jp(U"遊び方", 0, 56, 4.35f, snow);
+        text.jp(U"選曲中は上下で難易度を変更", 0, 50.6f, 2.35f, ice);
         text.jp(U"判定ラインに重なる瞬間に押してね", 0, 46, 2.48f, ice);
         for (int i = 0; i < 4; i++) {
             float x = (i - 1.5f) * 13;
@@ -228,12 +458,14 @@ struct Stage : Highway {
             text.label(ms[i], 0, y, 2.65f, snow);
             text.label(points[i], 17, y, 2.65f, i == 3 ? pink : lilac);
         }
-        text.jp(U"合図で頭を左右に約２cm動かそう", 0, -10, 2.33f, ice);
+        text.jp(U"上の光に頭を約２cm動かし中央へ", 0, -10, 2.34f, ice);
         text.jp(pad ? U"LB / RB で代用" : U"Q / E で代用", 0, -15.4f, 2.24f, lilac);
         text.jp(pad ? U"Start  一時停止" : U"P  一時停止", 0, -21, 2.25f, snow);
-        text.jp(U"左右キーでタイミング調整", 0, -30, 2.46f, snow);
+        text.jp(U"O で音楽を追加   Tab で切替", 0, -26, 2.26f, lemon);
+        text.jp(U"左右キーでタイミング調整", 0, -31.5f, 2.46f, snow);
         text.label("<   " + std::to_string(offset) + " ms   >", 0, -37, 3.64f, ice);
-        text.jp(U"音が遅い場合は値を増やす", 0, -44, 2.1f, lilac);
+        text.jp(U"音が遅い場合は値を増やす", 0, -43, 2.1f, lilac);
+        text.jp(U"直近１６回の正答率でダンスが進化", 0, -49.f, 2.46f, lemon);
         text.jp(pad ? U"A  戻る" : U"Enter  戻る", 0, -55, 2.8f, snow);
     }
     void studioCard() {
@@ -277,10 +509,18 @@ struct Stage : Highway {
         }
     }
     void make(Avatar& dancer, float time) {
-        beat = studio ? .7f : mode == Playing ? float(game.beat) : time * songs[game.id].bpm / 60;
+        beat = studio ? .7f : mode == Playing ? float(game.beat) : float(time * tempo() / 60);
+        if (library.active) {
+            int first = library.index / 10 * 10;
+            for (int j = 0; j < 10 && first + j < library.count(); ++j)
+                names[j].set(library.files[first + j], text.texture);
+        }
         pulse = .5f + .5f * cosf(beat * circleRad);
-        if (!diagnostic && !help)
-            dancer.pose(beat, studio ? 0 : game.id, placement);
+        rehearse(game, mode == Playing && !diagnostic && !help);
+        if (!diagnostic && !help) {
+            dancer.pose(beat, studio ? 0 : style(), placement, energy, jump);
+            measure(dancer);
+        }
         layout(dancer, false);
     }
     // Called once per screen shape. An entire OpenXR pair shares the same
@@ -290,6 +530,9 @@ struct Stage : Highway {
         for (auto batch : {&back, &lights, &deck, &front, &text, &overlay, &topText, &glow, &road, &accents,
                            &targets, &bars})
             batch->vertices.clear();
+        if (library.active)
+            for (auto& name : names)
+                name.clear();
         lift = 0;
         if (diagnostic) {
             text.label("DEPTH CHECK", 0, 51, 4);
@@ -304,20 +547,29 @@ struct Stage : Highway {
             }
             return;
         }
-        auditorium(songs[game.id].accent, mode == Playing);
+        auditorium(songs[style()].accent, mode == Playing);
         if (help) {
             instructions();
             return;
         }
+        if (mode == Menu && !wide && !studio)
+            lift = 1.8f;
         if (mode == Playing)
-            lift = (wide ? 18.2f : 10.7f) - (placement.size == 1 ? 5.75f : 0.f);
-        podium(dancer, placement, mode == Playing);
+            lift = (wide ? 11.65f : 10.7f) - (placement.size == 1 ? 5.75f : 0.f);
+        travel(placement);
+        podium(dancer, placement, mode == Playing, floorShift, singerShift);
         if (mode == Playing) {
             float since = beat - game.fever;
             if (since < 3.f)
                 flourish(since, 1.f - smoothstep(1.f, 3.f, since));
+            float headAge = float(beat - game.flash);
+            if (headAge < 1.6f)
+                flourish(headAge * 1.5f, 1.f - smoothstep(.4f, 1.6f, headAge));
         } else
             flourish(beat * .47f, .86f);
+        if (xyna && (studio || mode == Menu))
+            text.label("XYNA   /   REMmaple", 0, studio ? -26.5f : (wide ? -38.f : 44.5f), wide ? 2.7f : 1.9f,
+                       snow);
         if (studio)
             studioCard();
         else if (mode == Menu)
@@ -326,6 +578,7 @@ struct Stage : Highway {
             resultCard();
         else {
             highway(game, pad);
+            lightShow(placement);
             playStats();
             if (paused) {
                 overlay.box({0, 0, 0}, half() * 2, 140, rgba(0x070819, .73f));
@@ -354,15 +607,18 @@ struct Stage : Highway {
         renderer.draw(deck);
         if (!diagnostic && !help) {
             glEnable(GL_DEPTH_TEST);
-            renderer.projection(panel * shift(Y * lift));
+            renderer.offset(singerShift, true);
             for (auto& p : dancer.parts)
                 renderer.draw(p.batch, model < 2);
-            renderer.projection(panel);
+            renderer.offset(vec3(0));
             glDisable(GL_DEPTH_TEST);
         }
         renderer.draw(front);
         add(glow);
         renderer.draw(text);
+        if (library.active)
+            for (auto& name : names)
+                name.draw(renderer);
         renderer.draw(overlay);
         renderer.draw(topText);
         if (diagnostic && eyeIndex >= 0) {

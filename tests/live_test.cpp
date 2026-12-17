@@ -1,0 +1,47 @@
+#include "game.hpp"
+#include <cassert>
+#include <cmath>
+int main() {
+    Game g;
+    g.start(0);
+    assert(!g.live.level && !g.live.total && !g.live.power(400));
+    for (int k = 1; k <= 16; k++) {
+        g.beat = k;
+        const auto previous = g.live.power(k);
+        g.judge(k % 3, 0);
+        assert(g.live.level == k / 4 && g.live.percent() == 100 && g.live.overall() == 100);
+        assert(g.live.power(k) == previous);
+        assert(g.live.power(k + 1.5) == .25f * (k / 4));
+    }
+    assert(g.live.power(18) == 1);
+    g.beat = 18;
+    g.judge(3, 1);
+    assert(g.live.percent() == 94 && g.live.level == 4);
+    g.judge(3, 2);
+    assert(g.live.level == 3 && g.live.power(18) == 1);
+    for (int i = 0; i < 6; i++)
+        g.judge(3, 0);
+    assert(g.live.level == 0 && !g.live.power(22));
+    for (int i = 0; i < 16; i++)
+        g.judge(1, 0);
+    assert(g.live.level == 4 && g.live.percent() == 100 && g.live.overall() == 80);
+    g.start(0);
+    assert(!g.live.total && !g.live.level);
+    g.notes = {{12, 0, false, 2.0}, {12, 2}};
+    g.tick(12, -22);
+    assert(g.bonus == 1 && g.live.total == 0);
+    g.press(0);
+    g.press(2);
+    assert(g.live.total == 1);
+    g.tick(13, 0);
+    g.release(0);
+    g.release(0);
+    assert(g.live.total == 2 && g.live.hits == 1 && g.live.percent() == 50);
+    g.start(5);
+    for (int i = 0; i < 1000; i++) {
+        g.beat = i * .25;
+        g.judge(i % 4, 1);
+        assert(g.live.power(g.beat) >= 0 && g.live.power(g.beat) <= 1);
+    }
+    assert(g.live.samples == 16 && g.live.hits == 12 && g.live.level == 2);
+}

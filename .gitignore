@@ -8,3 +8,12 @@
 *.pdb
 *.user
 __pycache__/
+
+# Keep personal avatars out of the distribution.
+/avatars/*.[vV][rR][mM]
+/avatars/*.[zZ][iI][pP]
+/*[xX][yY][nN][aA]-avatar_*
+
+# Only distribute the instructions for adding personal songs.
+/Music/*
+!/Music/README.txt

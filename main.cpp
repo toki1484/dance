@@ -2,6 +2,9 @@
 #include "runtime.hpp"
 #include "player.hpp"
 #include "stage.hpp"
+#include "avatar_source.hpp"
+#include "scores.hpp"
+#include "music_import.hpp"
 #include <mn1/session.hpp>
 #include <mn1/target.hpp>
 #include "third_party/MN1Kit/runtime/include/display.hpp"
@@ -272,54 +275,171 @@ struct App {
     Stage stage;
     Avatar dancer;
     Player music;
+    localmusic::Importer importer;
     std::vector<fs::path> models{"assets/Melo.vrm", "assets/Seren.vrm", "assets/Lumi.vrm"};
     std::wstring caption;
     bool pcOnly;
     App(Host& h, std::ostream& out, fs::path path, Launch options)
         : host(h), log(out), data(std::move(path)), xr(log, options), pcOnly(options.pc) {
         stage.diagnostic = options.diagnostic;
-        dancer.load(models[0]);
         std::error_code ec;
-        for (auto& f : fs::directory_iterator("avatars", ec))
-            if (f.is_regular_file(ec) && !_wcsicmp(f.path().extension().c_str(), L".vrm"))
-                models.push_back(f.path());
+        // Search avatars/ first, then beside the executable. Keep only one
+        // copy of XYNA when both the archive and extracted model are present.
+        std::vector<fs::path> candidates;
+        for (auto folder : {fs::path("avatars"), fs::path(".")}) {
+            auto first = candidates.size();
+            for (fs::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
+                if (!it->is_regular_file(ec))
+                    continue;
+                auto file = it->path();
+                if (isXynaName(file))
+                    candidates.push_back(file);
+                else if (folder == "avatars" && !_wcsicmp(file.extension().c_str(), L".vrm"))
+                    models.push_back(file);
+            }
+            std::sort(candidates.begin() + first, candidates.end());
+        }
         std::sort(models.begin() + 3, models.end());
+        for (const auto& candidate : candidates) {
+            try {
+                dancer.load(candidate);
+                stage.model = int(models.size());
+                models.push_back(candidate);
+                log << "Avatar: " << candidate.u8string() << std::endl;
+                break;
+            } catch (const std::exception& e) {
+                log << "Skipping XYNA: " << e.what() << std::endl;
+            }
+        }
+        auto preferred = std::find_if(models.begin() + 3, models.end(), [](const fs::path& path) {
+            return !_wcsicmp(path.filename().c_str(), L"default.vrm");
+        });
+        if (preferred != models.end())
+            stage.customDefault = int(preferred - models.begin());
+        if (stage.model == 0 && preferred != models.end()) {
+            try {
+                dancer.load(*preferred);
+                stage.model = stage.customDefault;
+                log << "Avatar: avatars/default.vrm" << std::endl;
+            } catch (const std::exception& e) {
+                // Skip the invalid entry so V can still reach the other models.
+                log << "Cannot load avatars/default.vrm, using Melo: " << e.what() << std::endl;
+                models.erase(preferred);
+                stage.customDefault = -1;
+            }
+        }
+        if (stage.model == 0)
+            dancer.load(models[0]);
+        stage.xyna = isXynaName(models[stage.model]);
         std::ifstream in(data / "scores.txt");
-        int n = 0;
-        if (in >> n)
-            stage.offset = std::clamp(n, -200, 200);
-        for (auto& rec : stage.records)
-            if (in >> n)
-                rec = std::clamp(n, 0, 1000000);
-        int size;
-        if (in >> n >> size && n >= 0 && n < 3 && size >= 0 && size < 3)
-            stage.placement = {n, size};
+        auto saved = readScores(in);
+        stage.offset = saved.offset;
+        stage.records = saved.records;
+        stage.placement = saved.placement;
+        stage.game.difficulty = saved.difficulty;
+        stage.library.records = std::move(saved.local);
+        std::ifstream paths(data / "music.txt");
+        stage.library.restore("Music", paths);
         if (!pcOnly)
             xr.connect();
     }
     void save() {
-        std::ofstream out(data / "scores.txt");
-        out << stage.offset << '\n';
-        for (int score : stage.records)
-            out << score << '\n';
-        out << stage.placement.depth << ' ' << stage.placement.size << '\n';
-        if (!out)
+        // Preserve the previous file if writing or closing the new one fails.
+        auto temp = data / (L"scores-" + std::to_wstring(GetCurrentProcessId()) + L".tmp");
+        std::ofstream out(temp);
+        writeScores(out, {stage.offset, stage.records, stage.placement, stage.game.difficulty,
+                          stage.library.records});
+        out.close();
+        if (!out || !MoveFileExW(temp.c_str(), (data / "scores.txt").c_str(), MOVEFILE_REPLACE_EXISTING)) {
             log << "Unable to save scores" << std::endl;
+            DeleteFileW(temp.c_str());
+        }
     }
-    void choose(int index) {
+    bool choose(int index, bool dropped = false) {
         try {
-            Avatar next;
-            next.load(models.at(index));
-            dancer = std::move(next);
+            dancer.load(models.at(index));
             stage.model = index;
+            stage.xyna = isXynaName(models[stage.model]);
+            return true;
         } catch (const std::exception& e) {
             log << "VRM: " << e.what() << std::endl;
-            MessageBoxW(host.window, L"VRM を読み込めませんでした。別のファイルをお試しください。", title,
-                        MB_ICONWARNING);
+            if (dropped)
+                MessageBoxW(host.window, L"VRM を読み込めませんでした。別のファイルをお試しください。", title,
+                            MB_ICONWARNING);
+            return false;
         }
+    }
+    void saveLibrary() {
+        auto temp = data / (L"music-" + std::to_wstring(GetCurrentProcessId()) + L".tmp");
+        std::ofstream out(temp);
+        stage.library.write(out);
+        out.close();
+        if (!out || !MoveFileExW(temp.c_str(), (data / "music.txt").c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(temp.c_str());
+            MessageBoxW(host.window, L"追加曲の一覧を保存できませんでした。", title, MB_ICONWARNING);
+        }
+    }
+    void importFiles(const std::vector<fs::path>& files) {
+        if (files.empty())
+            return;
+        auto& lib = stage.library;
+        int selected = -1;
+        bool model = false;
+        for (const auto& path : files) {
+            if (isXynaName(path) || !_wcsicmp(path.extension().c_str(), L".vrm")) {
+                model = true;
+                models.push_back(path);
+                if (!choose(int(models.size() - 1), true))
+                    models.pop_back();
+            } else {
+                int id = lib.add(path);
+                if (selected < 0)
+                    selected = id;
+            }
+        }
+        if (selected >= 0) {
+            stage.studio = stage.help = stage.diagnostic = false;
+            lib.select(selected);
+            saveLibrary();
+        } else if (!model)
+            MessageBoxW(host.window, L"MP3、WAV、FLAC、OGG、M4A、AAC、WMA の音楽ファイルを選んでください。",
+                        title, MB_ICONINFORMATION);
+    }
+    void beginPlay() {
+        auto& g = stage.game;
+        auto& lib = stage.library;
+        if (lib.active) {
+            if (lib.failed) {
+                lib.select(lib.index);
+                return;
+            }
+            if (!lib.track) {
+                lib.queued = true;
+                return;
+            }
+            lib.queued = false;
+            lib.track->start(g);
+            music.playStereo(lib.track->audio);
+            log << "Start local music BPM=" << g.tempo() << " seconds=" << lib.track->duration;
+        } else {
+            music.play(g.id, g.difficulty);
+            g.start(g.id, g.difficulty);
+            log << "Start " << songs[g.id].title;
+        }
+        stage.mode = Playing;
+        stage.paused = false;
+        xr.head = {};
+        log << " " << difficulties[g.difficulty] << " (" << g.notes.size() << " notes)" << std::endl;
     }
     void menu(int key) {
         auto& g = stage.game;
+        auto& lib = stage.library;
+        if (key == VK_ESCAPE && lib.queued) {
+            lib.queued = false;
+            return;
+        }
+        if (key == VK_F1 || key == VK_F2 || key == VK_F9 || (key >= VK_F5 && key <= VK_F7))
+            lib.queued = false;
         if (key == VK_ESCAPE) {
             if (stage.diagnostic || stage.help || stage.studio)
                 stage.diagnostic = stage.help = stage.studio = false;
@@ -364,29 +484,57 @@ struct App {
             if (stage.help) {
                 stage.offset = std::clamp(stage.offset + 5 * delta, -200, 200);
                 save();
-            } else if (!stage.diagnostic && !stage.studio)
-                g.id = (g.id + 10 + delta) % 10;
+            } else if (!stage.diagnostic && !stage.studio) {
+                if (lib.active)
+                    lib.select((lib.index + lib.count() + delta) % lib.count());
+                else
+                    g.id = (g.id + 10 + delta) % 10;
+            }
         }
         if (stage.help || stage.diagnostic) {
             if (key == VK_RETURN)
                 stage.help = stage.diagnostic = false;
             return;
         }
-        if (key == 'V')
-            choose((stage.model + 1) % models.size());
+        if (key == 'V') {
+            // A broken or removed optional file must not block the cycle.
+            for (size_t step = 1; step < models.size(); ++step)
+                if (choose(int((stage.model + step) % models.size())))
+                    break;
+        }
         if (stage.studio) {
             if (key == VK_RETURN)
                 stage.studio = false;
             return;
         }
-        if (key == VK_RETURN) {
-            music.play(g.id);
-            g.start(g.id);
-            stage.mode = Playing;
-            stage.paused = false;
-            xr.head = {};
-            log << "Start " << songs[g.id].title << " (" << g.notes.size() << " notes)" << std::endl;
+        if (key == 'O' || key == VK_TAB || key == 'Q' || key == 'E') {
+            lib.queued = false;
+            if (key == 'O' || !lib.count())
+                importFiles(localmusic::browse(host.window));
+            else
+                lib.select(lib.active ? -1 : lib.index);
         }
+        if (lib.active && (key == VK_NEXT || key == VK_PRIOR))
+            lib.select(std::clamp(lib.index + (key == VK_NEXT ? 10 : -10), 0, lib.count() - 1));
+        if (lib.active && key == VK_DELETE) {
+            lib.queued = false;
+            if (size_t(lib.index) < lib.automatic)
+                MessageBoxW(host.window,
+                            L"この曲は Music "
+                            L"フォルダーから読み込んでいます。一覧から外すには、曲を別の場所に移してからゲー"
+                            L"ムを再起動してください。",
+                            title, MB_ICONINFORMATION);
+            else {
+                lib.forget();
+                saveLibrary();
+            }
+        }
+        if (key == VK_UP || key == VK_DOWN) {
+            g.difficulty = (g.difficulty + (key == VK_UP ? 1 : 2)) % 3;
+            save();
+        }
+        if (key == VK_RETURN)
+            beginPlay();
     }
     void finish() {
         music.stop();
@@ -394,7 +542,9 @@ struct App {
         stage.mode = Result;
         stage.paused = false;
         if (g.hp) {
-            auto& best = stage.records[g.id];
+            auto& lib = stage.library;
+            auto& best =
+                lib.active ? lib.records[lib.track->key][g.difficulty] : stage.records[g.difficulty][g.id];
             best = std::max(best, g.score);
             save();
         }
@@ -403,15 +553,14 @@ struct App {
     }
     void update() {
         auto& g = stage.game;
-        if (stage.mode == Menu && !host.dropped.empty() &&
-            !_wcsicmp(host.dropped.extension().c_str(), L".vrm")) {
-            models.push_back(host.dropped);
-            choose(int(models.size() - 1));
-            if (stage.model != int(models.size() - 1))
-                models.pop_back();
+        if (stage.mode == Menu) {
+            if (!host.dropped.empty())
+                importFiles(host.dropped);
+            importer.update(stage.library, log);
         }
         stage.tracked = xr.head.ready;
-        stage.lean = host.lean() ? float(host.lean()) : xr.head.mm;
+        int manual = host.lean();
+        stage.lean = manual || (g.home && g.manualHome) ? float(manual) : xr.head.mm;
         if (stage.mode == Playing && !host.active()) {
             if (!stage.paused) {
                 stage.paused = true;
@@ -421,17 +570,24 @@ struct App {
         }
         double seconds = stage.mode == Playing ? music.seconds() - stage.offset * .001 : 0;
         DWORD now = GetTickCount();
-        auto advance = [&](double age) { g.tick((seconds - age) * songs[g.id].bpm / 60, stage.lean); };
+        auto advance = [&](double age) {
+            g.tick((seconds - age) * g.tempo() / 60, stage.lean, stage.tracked, manual);
+        };
         for (auto& event : host.presses) {
             int key = event.key;
             if (key == 'C') {
                 xr.center();
+                stage.tracked = false;
                 stage.lean = 0;
                 continue;
             }
+            bool vertical = key == VK_UP || key == VK_DOWN;
+            if (vertical && (stage.mode != Menu || stage.help || stage.diagnostic || stage.studio))
+                continue;
             if (event.controller)
                 stage.pad = true;
-            else if (key == VK_RETURN || key == VK_LEFT || key == VK_RIGHT || key == 'V' || key == VK_F2)
+            else if (vertical || key == VK_RETURN || key == VK_LEFT || key == VK_RIGHT || key == 'V' ||
+                     key == VK_F2)
                 stage.pad = false;
             if (stage.mode == Menu) {
                 menu(key);
@@ -478,6 +634,10 @@ struct App {
                 }
             }
         }
+        if (stage.mode == Menu && stage.library.queued && stage.library.track && host.active()) {
+            beginPlay();
+            return;
+        }
         if (stage.mode == Playing && !stage.paused) {
             advance(0);
             if (g.over())
@@ -515,6 +675,8 @@ struct App {
             }
             auto label = L"Orbit Pop｜" + xr.detail + (host.active() ? L"" : L"｜入力待ち") + L"｜" +
                          models[stage.model].stem().wstring();
+            if (stage.library.active)
+                label += L"｜" + stage.library.files[stage.library.index].stem().wstring();
             if (label != caption) {
                 caption = label;
                 SetWindowTextW(host.window, caption.c_str());

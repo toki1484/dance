@@ -26,15 +26,27 @@ int main() {
         }
     }
     Game game;
-    for (int id = 0; id < 10; id++) {
-        game.start(id);
+    assert(game.difficulty == 1);
+    // Hash the v1.3 beat, lane and hold sequences on the half-beat grid.
+    // NORMAL records stay comparable only if the original charts are intact.
+    constexpr uint64_t original[] = {1418782670856541686ull, 6019138259592574902ull,  11228503927496449304ull,
+                                     1052504434482098974ull, 14339447820235800560ull, 9500211536397279636ull,
+                                     5201122133387425514ull, 15826862499209778870ull, 17879471085354585578ull,
+                                     9074314241981447820ull};
+    auto checkChart = [&](int id, int level) {
+        game.start(id, level);
+        assert(game.id == id && game.difficulty == level);
         std::set<int> lanes;
         double last = -1;
         std::array<double, 4> ends{};
-        int previous = -1, holds = 0, pairs = 0;
+        int previous = -1, holds = 0, pairs = 0, offbeatPairs = 0;
+        uint64_t hash = 14695981039346656037ull;
         for (auto& note : game.notes) {
             assert(!note.done && !note.holding && note.beat >= last && note.beat >= 4 && note.end() < 100);
             assert(note.lane >= 0 && note.lane < 4);
+            assert(note.beat * 2 == int(note.beat * 2) && note.duration * 2 == int(note.duration * 2));
+            for (int value : {int(note.beat * 2), note.lane, int(note.duration * 2)})
+                hash = (hash ^ uint64_t(value)) * 1099511628211ull;
             lanes.insert(note.lane);
             assert(note.beat >= ends[note.lane] + 1);
             assert(ends[3 - note.lane] < note.beat); // no opposite XInput buttons
@@ -43,13 +55,17 @@ int main() {
             for (double end : ends)
                 fingers += end >= note.beat;
             assert(fingers <= 2);
+            if (level == 0)
+                assert(fingers == 1 && note.beat == int(note.beat) && note.beat - last >= 1);
             if (note.beat == last) {
                 assert(note.duration == 0 && (note.lane ^ previous) == 2);
                 ++pairs;
+                offbeatPairs += note.beat != int(note.beat);
             }
             if (note.duration != 0) {
                 assert(note.duration >= 1 && note.duration <= 2.5);
-                assert(note.beat == 8 + 8 * holds);
+                assert(note.beat == 8 + (level == 0 ? 16 : 8) * holds);
+                assert(level != 0 || note.duration == 1.5);
                 ++holds;
             }
             previous = note.lane;
@@ -59,16 +75,28 @@ int main() {
             assert(game.holding(note.lane) == (note.duration != 0));
         }
         assert(lanes.size() == 4);
-        assert(holds == 12 && pairs == (id < 3 ? 1 : id < 7 ? 4 : 6));
+        if (level == 0)
+            assert(holds == 6 && pairs == 0 && game.notes.size() == 72);
+        else if (level == 1) {
+            assert(hash == original[id]);
+            assert(holds == 12 && pairs == (id < 3 ? 1 : id < 7 ? 4 : 6));
+            assert(game.notes.size() == (id < 3 ? 120 : id < 7 ? 144 : 174));
+        } else
+            assert(holds == 12 && pairs == 24 && offbeatPairs == 12 && game.notes.size() == 204);
         assert(!game.over());
         game.tick(endBeat, 0);
         int size = int(game.notes.size());
         assert(game.over() && game.best == size && game.hp == 100);
         assert(game.counts[0] == size && game.bonus == 6);
         assert(game.score == size * 1000 + 9000);
-        assert(size == (id < 3 ? 120 : id < 7 ? 144 : 174));
         for (auto& note : game.notes)
             assert(note.done && !note.holding);
+    };
+    for (int id = 0; id < int(std::size(songs)); id++) {
+        for (int level = 0; level < int(std::size(difficulties)); ++level)
+            checkChart(id, level);
+        game.start(id);
+        assert(game.difficulty == 1);
         // Each hold counts once, using its head timing. Releasing the tail
         // more than 90 ms early breaks the combo and deals one Fail.
         for (int early : {91, 90, 0, -100}) {
@@ -168,5 +196,5 @@ int main() {
     assert(head.mm == 0);
     head.sample(true, 0, std::numeric_limits<float>::quiet_NaN());
     assert(!head.ready);
-    std::cout << "10 charts, timing windows, holds, paired taps, fail/HP, overlap, head tracking passed\n";
+    std::cout << "30 charts, timing windows, holds, paired taps, fail/HP, overlap, head tracking passed\n";
 }

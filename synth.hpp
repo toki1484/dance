@@ -152,8 +152,8 @@ class Track {
             }
         return best;
     }
-    void melody(int id) {
-        auto notes = chart(id);
+    void melody(int id, int difficulty) {
+        auto notes = chart(id, difficulty);
         for (size_t i = 0; i < notes.size(); i++) {
             double b = notes[i].beat;
             int beat = int(b) - 4, bar = beat / 4;
@@ -232,10 +232,10 @@ class Track {
     }
 
   public:
-    explicit Track(int id)
+    explicit Track(int id, int difficulty = 1)
         : song(songs[id]), style(styles[id]), bank(style), unit(rate * 60. / song.bpm),
           mix(size_t(unit * (endBeat + 1))) {
-        melody(id);
+        melody(id, difficulty);
         harmony();
         groove();
         for (int i = 0; i < 4; i++)
@@ -251,6 +251,6 @@ class Track {
     }
 };
 } // namespace music
-inline std::vector<int16_t> compose(int id) {
-    return music::Track(id).pcm();
+inline std::vector<int16_t> compose(int id, int difficulty = 1) {
+    return music::Track(id, difficulty).pcm();
 }

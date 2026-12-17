@@ -164,17 +164,23 @@ layout(location=1) in vec3 n;
 layout(location=2) in vec2 tex;
 layout(location=3) in vec4 col;
 uniform mat4 panel;
+uniform vec3 offsetMM;
+uniform bool singer;
 uniform float frontLimit;
 uniform bool ink;
 out vec2 uv;
 out vec4 color;
 out vec3 normal;
 void main(){
- vec3 pos=p;
+ vec3 world=p+offsetMM;
+ vec3 pos=world;
  if(ink && length(n)>.01)pos+=vec3(normalize(n).xy*.145,-.57);
  gl_Position=panel*vec4(pos,1);
- gl_ClipDistance[0]=frontLimit-p.z;
- gl_ClipDistance[1]=.46631*(p.y+68.04)-p.z;
+ // Use millimetres about the panel for the artist-only depth test. This
+ // preserves projection X, Y and W while resolving very close costume layers.
+ if(singer && panel[2][3]<-.5) gl_Position.z=-pos.z;
+ gl_ClipDistance[0]=frontLimit-world.z;
+ gl_ClipDistance[1]=.46631*(world.y+68.04)-world.z;
  normal=n;uv=tex;color=col;
 })");
         shader(GL_FRAGMENT_SHADER, R"(#version 330 core
@@ -243,11 +249,16 @@ void main(){
         attr(2, offsetof(Vertex, uv));
         attr(4, offsetof(Vertex, color));
     }
+    void offset(vec3 delta, bool singer = false) {
+        glUniform1i(glGetUniformLocation(program, "singer"), singer);
+        glUniform3fv(glGetUniformLocation(program, "offsetMM"), 1, value_ptr(delta));
+    }
     void projection(const mat4& matrix) {
         glUniformMatrix4fv(glGetUniformLocation(program, "panel"), 1, GL_FALSE, value_ptr(matrix));
     }
     void begin(mat4 panel, float frontLimit) {
         glUseProgram(program);
+        offset(vec3(0));
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
         glUniformMatrix4fv(glGetUniformLocation(program, "panel"), 1, GL_FALSE, value_ptr(panel));

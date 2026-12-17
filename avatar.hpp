@@ -51,7 +51,7 @@ struct Avatar {
     Avatar(Avatar&&) = default;
     Avatar& operator=(Avatar&&) = default;
     void load(std::filesystem::path path);
-    void pose(float beat, int song, Placement placement = {});
+    void pose(float beat, int song, Placement placement = {}, float energy = 0.f, float jump = 0.f);
 
   private:
     // Several materials can share one atlas. The map owns GL names, not batches.
@@ -62,6 +62,20 @@ struct Avatar {
                 glDeleteTextures(1, &name);
         }
     };
+    enum Expression { Blink, Left, Right, Happy, Vowel, Smile, Count };
+    struct Rest {
+        unsigned part, vertex;
+        vec3 p, n;
+    };
+    struct Delta {
+        unsigned rest;
+        vec3 p, n;
+    };
+    std::vector<Rest> restPoints;
+    std::array<std::vector<Delta>, Count> morphs;
+    std::array<bool, Count> binary{};
+    void applyExpressions(float beat, float energy, float jump);
+
     std::map<int, Image> images;
     std::vector<size_t> order;
     mat4 facing{1};

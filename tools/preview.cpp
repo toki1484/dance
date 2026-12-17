@@ -310,21 +310,40 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
     const int fps = clip ? 30 : 60;
     int w = wide ? 1600 : width, h = wide ? 900 : height;
     auto& game = stage.game;
-    game.start(id);
-    auto samples = compose(id);
+    int difficulty = std::getenv("ORBIT_HARD") ? 2 : 1;
     std::ofstream out(audio, std::ios::binary);
-    out.write((char*)samples.data(), 2 * std::lround(game.seconds(endBeat) * rate));
+    const char* source = std::getenv("ORBIT_MUSIC");
+    if (source) {
+        auto& lib = stage.library;
+        lib.select(lib.add(source));
+        check(lib.active, "Unsupported music file");
+        lib.track = std::make_unique<localmusic::Track>(localmusic::decode(source));
+        game.difficulty = difficulty;
+        lib.track->start(game);
+        const auto& pcm = *lib.track->audio;
+        out.write(reinterpret_cast<const char*>(pcm.data()), 2 * pcm.size());
+        std::cerr << "BPM " << game.tempo() << " duration " << lib.track->duration << " notes "
+                  << game.notes.size() << "\n";
+    } else {
+        game.start(id, difficulty);
+        auto samples = compose(id, difficulty);
+        out.write(reinterpret_cast<const char*>(samples.data()),
+                  2 * std::lround(game.seconds(endBeat) * rate));
+    }
     check(bool(out), "Cannot write PCM");
     size_t next = 0;
-    for (int frame = 0; frame < fps * (clip ? 20 : game.seconds(endBeat) + 4); frame++) {
+    double runtime = clip && !source ? 20 : game.seconds(game.finishBeat) + 4;
+    for (int frame = 0; frame < fps * runtime; frame++) {
         float time = float(frame) / fps;
-        double beat = (frame / double(fps) - 2) * songs[id].bpm / 60;
-        // One moving camera approximates the motion parallax on a flat video.
-        float x = -28 * sinf((beat - 4) * circleRad / 32);
+        double beat = (frame / double(fps) - 2) * game.tempo() / 60;
+        // Simulate leaning to the side, then returning to the centre.
+        float phase = float(std::remainder(beat - 12, 32.));
+        auto gesture = [](float b) { return 1.f - smoothstep(.7f, 3.05f, std::abs(b)); };
+        float x = 23.f * (gesture(16.f - std::abs(phase)) - gesture(phase));
         stage.lean = x;
         stage.tracked = true;
         if (beat >= 0) {
-            stage.mode = beat < endBeat ? Playing : Result;
+            stage.mode = beat < game.finishBeat ? Playing : Result;
             while (next < game.notes.size() && game.notes[next].beat <= beat) {
                 auto& n = game.notes[next++];
                 game.tick(n.beat, x);
@@ -339,6 +358,7 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
         auto rgb = pixels(w, h);
         check(std::fwrite(rgb.data(), 1, rgb.size(), stdout) == rgb.size(), "Stream closed");
     }
+    std::cerr << "HEAD " << game.bonus << " BACK " << game.returns << " HP " << game.hp << "\n";
     check(game.hp == 100 &&
               game.counts[0] == int(next) - int(std::count_if(game.notes.begin(), game.notes.end(),
                                                               [](const auto& n) { return n.holding; })),
@@ -347,12 +367,15 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
 // Render the same timestamp through both viewport layouts. All controls
 // and charts belong to the game. Only this test harness simulates presses.
 void samples(Stage& st, Avatar& a, bool save) {
-    for (int j = 0; j <= 8; j++) {
+    for (int j = 0; j <= 16; j++) {
         auto& g = st.game;
-        g.start(0);
-        st.mode = j == 0 || j == 7 ? Menu : j == 8 ? Result : Playing;
+        g.start(j >= 9 ? 7 : 0, j == 13 ? 0 : j >= 9 ? 2 : 1);
+        st.mode = j == 0 || j == 7 || j == 13 || j == 14 || j == 16 ? Menu : j == 8 ? Result : Playing;
+        st.help = j == 16;
+        st.pad = j == 13;
         st.studio = j == 7;
-        float t[] = {0, 2.25f, 4.1f, 8.16f, 9.32f, 14.12f, 17.2f, 0, 0};
+        float t[] = {0,     2.25f, 4.1f,  8.16f, 9.32f, 14.12f, 17.2f,  0, 104,
+                     16.5f, 18.5f, 20.4f, 22.4f, 0,     0,      32.55f, 0};
         for (auto& n : g.notes) {
             if (n.beat > t[j])
                 break;
@@ -393,15 +416,106 @@ void samples(Stage& st, Avatar& a, bool save) {
         }
     }
 }
+// Check the moving model rather than estimating parallax from the stage.
+// Both captures retain the same HUD, lighting, platform and contact shadows.
+void liveTest(Stage& st, Avatar& dancer) {
+    mn1::Target target;
+    GLuint array;
+    glGenTextures(1, &array);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, array);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, width, height, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    const Eyes eyes = {vec3(-32, 0, 400), vec3(32, 0, 400)};
+    Avatar empty;
+    st.mode = Playing;
+    auto& g = st.game;
+    g.start(7, 2);
+    for (auto& n : g.notes) {
+        if (n.beat > 16.5)
+            break;
+        g.tick(n.beat, 0);
+        g.press(n.lane);
+    }
+    check(g.live.level == 4 && g.live.percent() == 100, "Maximum live level not reached");
+    float peak = 0, back = 0;
+    for (float b : {16.5f, 18.5f, 20.5f, 22.5f}) {
+        g.beat = b;
+        st.make(dancer, 0);
+        auto full = renderPair(target, array, st, dancer, eyes);
+        auto bare = renderPair(target, array, st, empty, eyes);
+        auto center = [&](int i) { return changedX(full, bare, i, {0, 20}, {34, 38}); };
+        float disparity = center(0) - center(1);
+        std::cerr << "Live beat " << b << " x/y/z " << st.singerShift.x << "/" << st.singerShift.y << "/"
+                  << st.singerShift.z << " air " << st.singerShift.y - st.floorShift.y << " front "
+                  << st.bounds.front << " L-R " << disparity << " mm\n";
+        if (b == 16.5f) {
+            peak = disparity;
+            check(st.jump > .98f && st.energy == 1 && st.singerShift.y - st.floorShift.y >= 6.9f,
+                  "Missing live jump");
+            st.paused = true;
+            st.make(dancer, 100.f);
+            auto paused = renderPair(target, array, st, dancer, eyes);
+            st.make(dancer, 102.f);
+            check(paused == renderPair(target, array, st, dancer, eyes), "Paused live show moved");
+            st.paused = false;
+        }
+        if (b == 20.5f)
+            back = disparity;
+        if (b == 18.5f || b == 22.5f) {
+            int side = b == 18.5f ? 1 : -1;
+            check(side * st.singerShift.x > 2, "Missing portrait travel");
+            st.layout(dancer, true);
+            check(side * st.singerShift.x > 30, "Missing landscape travel");
+        }
+    }
+    check(peak > 1.f && peak - back > 1.f, "Insufficient depth change on the jump");
+    glDeleteTextures(1, &array);
+
+    for (int size : {0, 1, 2}) {
+        float x = 0, top = 0, front = 0, clearance = 100;
+        for (int i = 0; i < 256; i++) {
+            float b = 16.f + i / 16.f;
+            g.beat = b;
+            st.beat = b;
+            st.rehearse(g, true);
+            Placement place{1, size};
+            dancer.pose(b, g.id, place, st.energy, st.jump);
+            st.measure(dancer);
+            st.wide = false;
+            st.lift = 10.7f - (size == 1 ? 5.75f : 0);
+            st.travel(place);
+            for (auto& part : dancer.parts)
+                for (auto& v : part.batch.vertices) {
+                    vec3 a = v.p + st.singerShift;
+                    x = std::max(x, (385 * std::abs(a.x) + 64 * std::abs(a.z)) / (385 - a.z));
+                    top = std::max(top, (385 * a.y + 24 * std::abs(a.z)) / (385 - a.z));
+                    front = std::max(front, a.z);
+                    clearance = std::min(clearance, (a.y + 68.04f) * .46631f - a.z);
+                }
+        }
+        std::cerr << "Active bounds " << size << " x/y/z " << x << "/" << top << "/" << front
+                  << " floor clearance " << clearance << '\n';
+        check(x < 34.02 && top < 68.04 && front < 30.5 && clearance >= 0, "Live gesture clipped");
+    }
+}
+
 int main(int argc, char** argv) {
+    bool live = argc == 2 && std::string(argv[1]) == "--show";
     bool save = argc == 2 && std::string(argv[1]) == "--shots";
     bool shots = save || (argc == 2 && std::string(argv[1]) == "--layouts");
     bool wide = argc == 4 && std::string(argv[3]) == "--wide";
     init(wide || shots ? 1600 : width, wide ? 900 : height);
     Avatar a;
-    a.load("assets/Melo.vrm");
     Stage st;
-    if (shots)
+    const char* external = std::getenv("ORBIT_XYNA");
+    if (external && (shots || live || argc >= 3)) {
+        a.load(external);
+        st.xyna = true;
+        st.model = 3;
+    } else
+        a.load("assets/Melo.vrm");
+    if (live)
+        liveTest(st, a);
+    else if (shots)
         samples(st, a, save);
     else if (argc >= 3)
         demo(st, a, argv[1], std::clamp(std::atoi(argv[2]), 0, 9), wide, argc == 4);

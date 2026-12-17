@@ -1,4 +1,6 @@
 #include "avatar.hpp"
+#include "costume.hpp"
+#include "avatar_source.hpp"
 #include <nlohmann/json.hpp>
 #include <cstring>
 #include <utility>
@@ -8,6 +10,16 @@ namespace {
 void check(bool ok) {
     if (!ok)
         throw std::runtime_error("Unsupported VRM data");
+}
+// Validate optional accessor data before narrowing JSON numbers.
+int natural(const J& v) {
+    check(v.is_number() && v >= 0 && v <= INT32_MAX);
+    int n = v.get<int>();
+    check(v == n);
+    return n;
+}
+size_t byteOffset(const J& v) {
+    return v.contains("byteOffset") ? natural(v.at("byteOffset")) : 0;
 }
 template <class T> T read(const uint8_t* p) {
     T v;
@@ -35,6 +47,44 @@ struct Access {
     }
     vec3 xyz(size_t i) const { return {(*this)(i), (*this)(i, 1), (*this)(i, 2)}; }
 };
+
+// glTF sparse morphs may omit their base buffer, in which case all unspecified
+// offsets are zero. A sparse entry overrides, rather than adds to, a base value.
+template <class View, class Accessor>
+void readOffsets(const J& doc, int id, std::vector<vec3>& dst, View view, Accessor access) {
+    const auto& a = doc.at("accessors").at(id);
+    check(a.at("count") == dst.size() && a.at("type") == "VEC3" && a.at("componentType") == 5126);
+    if (a.contains("bufferView")) {
+        auto base = access(id, true);
+        for (size_t i = 0; i < dst.size(); ++i)
+            dst[i] = base.xyz(i);
+    }
+    if (!a.contains("sparse"))
+        return;
+    const auto& sparse = a.at("sparse");
+    size_t count = natural(sparse.at("count"));
+    check(count && count <= dst.size());
+    const auto& indices = sparse.at("indices");
+    const auto& values = sparse.at("values");
+    int type = natural(indices.at("componentType"));
+    check(type == 5121 || type == 5123 || type == 5125);
+    size_t width = type == 5121 ? 1 : type == 5123 ? 2 : 4;
+    auto data = [&](const J& block, size_t stride) {
+        auto [p, length] = view(natural(block.at("bufferView")));
+        size_t offset = byteOffset(block);
+        check(offset <= length && count * stride <= length - offset);
+        return p + offset;
+    };
+    auto ix = data(indices, width);
+    Access offsets{data(values, 12), count, 12, 4, 5126, 3, false};
+    size_t prev = 0;
+    for (size_t i = 0; i < count; ++i, ix += width) {
+        size_t k = width == 1 ? *ix : width == 2 ? read<uint16_t>(ix) : read<uint32_t>(ix);
+        check(k < dst.size() && (!i || k > prev));
+        dst[k] = offsets.xyz(i);
+        prev = k;
+    }
+}
 } // namespace
 
 void Avatar::load(std::filesystem::path path) {
@@ -45,7 +95,7 @@ void Avatar::load(std::filesystem::path path) {
 }
 
 void Avatar::parse(std::filesystem::path path) {
-    auto data = readFile(path);
+    auto data = readAvatarSource(path);
     auto u = [&](size_t offset) { return read<uint32_t>(&data.at(offset)); };
     check(data.size() > 28 && u(0) == 0x46546c67 && u(4) == 2 && u(8) == data.size() && u(16) == 0x4e4f534a);
     size_t start = 28ull + u(12);
@@ -56,23 +106,24 @@ void Avatar::parse(std::filesystem::path path) {
     });
     auto view = [&](int id) {
         auto& v = doc.at("bufferViews").at(id);
-        size_t off = v.value("byteOffset", 0u), len = v.at("byteLength").get<unsigned>();
+        size_t off = byteOffset(v), len = natural(v.at("byteLength"));
         check(v.at("buffer") == 0 && off + len <= u(start - 8));
         return std::make_pair(data.data() + start + off, len);
     };
-    auto access = [&](int id) {
+    auto access = [&](int id, bool morph = false) {
         const auto& a = doc.at("accessors").at(id);
-        int vi = a.at("bufferView"), t = a.at("componentType");
+        int vi = natural(a.at("bufferView")), t = natural(a.at("componentType"));
         auto [p, len] = view(vi);
         check(t == 5121 || t == 5123 || t == 5125 || t == 5126);
         static const std::map<std::string, int> dims{
             {"VEC2", 2}, {"VEC3", 3}, {"VEC4", 4}, {"SCALAR", 1}, {"MAT4", 16}};
         int dim = dims.at(a.at("type").get<std::string>());
-        size_t bytes = t == 5121 ? 1 : t == 5123 ? 2 : 4, off = a.value("byteOffset", 0u);
-        size_t count = a.at("count").get<unsigned>(),
-               stride = doc.at("bufferViews").at(vi).value("byteStride", unsigned(bytes * dim));
+        size_t bytes = t == 5121 ? 1 : t == 5123 ? 2 : 4, off = byteOffset(a);
+        const auto& v = doc.at("bufferViews").at(vi);
+        size_t count = natural(a.at("count"));
+        size_t stride = v.contains("byteStride") ? natural(v.at("byteStride")) : bytes * dim;
         check(count > 0 && count <= 6000000 && stride >= bytes * dim &&
-              off + (count - 1) * stride + dim * bytes <= len && !a.contains("sparse"));
+              off + (count - 1) * stride + dim * bytes <= len && (morph || !a.contains("sparse")));
         return Access{p + off, count, stride, bytes, t, dim, a.value("normalized", false)};
     };
 
@@ -92,9 +143,11 @@ void Avatar::parse(std::filesystem::path path) {
         check(bones.count(name) != 0);
     for (size_t i = 0; i < list.size(); i++) {
         auto& n = list.at(i);
-        // Optional secondary joints on the bundled VRM, outside the humanoid rig.
+        // Optional hair and costume joints outside the humanoid rig.
         auto name = n.value("name", std::string{});
-        if (name == "Orbit.leftCurl" || name == "Orbit.rightCurl" || name == "Orbit.skirt")
+        if (name == "Orbit.leftCurl" || name == "Orbit.rightCurl" || name == "Orbit.skirt" ||
+            name == "skirtAll_jnt" ||
+            (name.size() == 11 && name.rfind("skirt", 0) == 0 && name.substr(7) == "_jnt"))
             bones[name] = int(i);
         auto& m = nodes[i].local;
         if (n.contains("matrix"))
@@ -154,12 +207,82 @@ void Avatar::parse(std::filesystem::path path) {
         skins.push_back(std::move(skin));
     }
 
+    struct Bind {
+        Expression channel;
+        unsigned target;
+        float weight;
+    };
+    std::map<unsigned, std::vector<Bind>> bindings;
+    const auto& vrm = ext.at(legacy ? "VRM" : "VRMC_vrm");
+    if (!legacy && vrm.contains("expressions") && vrm.at("expressions").contains("preset")) {
+        const auto& presets = vrm.at("expressions").at("preset");
+        auto preset = [&](const char* name, Expression channel) {
+            if (!presets.contains(name))
+                return;
+            const auto& e = presets.at(name);
+            if (!e.contains("morphTargetBinds"))
+                return;
+            const auto& binds = e.at("morphTargetBinds");
+            if (!binds.is_array() || binds.size() > 256)
+                return;
+            binary[channel] = e.contains("isBinary") && e.at("isBinary") == true;
+            for (const auto& b : binds) {
+                if (!b.contains("node") || !b.at("node").is_number_unsigned() ||
+                    b.at("node") >= nodes.size() || !b.contains("index") ||
+                    !b.at("index").is_number_unsigned() || b.at("index") >= 65536 || !b.contains("weight") ||
+                    !b.at("weight").is_number() || b.at("weight") <= 0 || b.at("weight") > 1)
+                    continue;
+                bindings[b.at("node").get<unsigned>()].push_back(
+                    {channel, b.at("index").get<unsigned>(), b.at("weight").get<float>()});
+            }
+        };
+        preset("blink", Blink);
+        preset("blinkLeft", Left);
+        preset("blinkRight", Right);
+        preset("happy", Happy);
+        preset("aa", Vowel);
+    }
+    // Some VRM exporters leave all presets empty but retain artist-assigned
+    // blendshape names, optionally prefixed by the name of a deformer.
+    const bool named = !legacy && bindings.empty();
+    size_t samples = 0, changes = 0;
     size_t total = 0, indices = 0, texels = 0;
     for (size_t i = 0; i < list.size(); i++) {
         auto& n = list.at(i);
         if (!n.contains("mesh"))
             continue;
-        for (auto& prim : doc.at("meshes").at(n.at("mesh").get<int>()).at("primitives")) {
+        const auto& mesh = doc.at("meshes").at(n.at("mesh").get<int>());
+        auto& binds = bindings[unsigned(i)];
+        if (named && mesh.contains("extras") && mesh.at("extras").contains("targetNames")) {
+            const auto& names = mesh.at("extras").at("targetNames");
+            if (names.is_array() && names.size() <= 1024) {
+                std::map<std::string, unsigned> targets;
+                for (unsigned k = 0; k < names.size(); ++k) {
+                    if (!names[k].is_string())
+                        continue;
+                    const auto& s = names[k].get_ref<const std::string&>();
+                    if (s.size() <= 128)
+                        targets.emplace(s.substr(s.rfind('.') + 1), k);
+                }
+                auto namedBind = [&](Expression channel, const char* key) {
+                    auto it = targets.find(key);
+                    if (it != targets.end())
+                        binds.push_back({channel, it->second, 1});
+                    return it != targets.end();
+                };
+                namedBind(Blink, "E_Blink");
+                if (!namedBind(Left, "E_Wink_L"))
+                    namedBind(Left, "arkit_eyeBlinkLeft");
+                if (!namedBind(Right, "E_Wink_R"))
+                    namedBind(Right, "arkit_eyeBlinkRight");
+                namedBind(Happy, "E_Smile");
+                namedBind(Happy, "M_Happy");
+                namedBind(Smile, "M_smile");
+                if (!namedBind(Vowel, "M_A"))
+                    namedBind(Vowel, "arkit_jawOpen");
+            }
+        }
+        for (const auto& prim : mesh.at("primitives")) {
             if (prim.value("mode", 4) != 4)
                 continue;
             check(parts.size() < 2048);
@@ -273,6 +396,43 @@ void Avatar::parse(std::filesystem::path path) {
                     if (length(p.n) > 0)
                         p.n = normalize(p.n);
             }
+            if (binds.empty() || !prim.contains("targets") || !prim.at("targets").is_array())
+                continue;
+            // Keep just the referenced non-zero offsets on vertices actually
+            // used by this primitive. Bound decompression and persistent storage.
+            std::vector<unsigned> rest(part.points.size(), ~0u);
+            for (const auto& bind : binds) {
+                if (bind.target >= prim.at("targets").size() || samples + pos.count > 12000000 ||
+                    changes + part.points.size() > 1000000)
+                    continue;
+                samples += pos.count;
+                const auto& target = prim.at("targets")[bind.target];
+                std::vector<vec3> dp(pos.count, vec3(0)), dn(pos.count, vec3(0));
+                try {
+                    readOffsets(doc, natural(target.at("POSITION")), dp, view, access);
+                    if (norm.p && target.contains("NORMAL"))
+                        readOffsets(doc, natural(target.at("NORMAL")), dn, view, access);
+                } catch (const J::exception&) {
+                    continue;
+                } catch (const std::runtime_error&) {
+                    continue;
+                }
+                for (size_t k = 0; k < pos.count; ++k) {
+                    unsigned v = remap[k];
+                    if (v == ~0u || (dp[k] == vec3(0) && dn[k] == vec3(0)))
+                        continue;
+                    // Extreme values could overflow when several expressions overlap.
+                    if (!std::isfinite(dot(dp[k], dp[k])) || !std::isfinite(dot(dn[k], dn[k])))
+                        continue;
+                    if (rest[v] == ~0u) {
+                        rest[v] = unsigned(restPoints.size());
+                        restPoints.push_back(
+                            {unsigned(parts.size() - 1), v, part.points[v].p, part.points[v].n});
+                    }
+                    morphs[bind.channel].push_back({rest[v], dp[k] * bind.weight, dn[k] * bind.weight});
+                    ++changes;
+                }
+            }
         }
     }
     deform(mat4(1));
@@ -287,6 +447,46 @@ void Avatar::parse(std::filesystem::path path) {
     center.y = lo.y;
     check(std::isfinite(height) && height > .001f && height < 10000.f);
     pose(0, 0);
+}
+
+// Recompute directly from the bind pose. Both eyes and repeated paused frames
+// must see identical expression weights, with no accumulated shape drift.
+void Avatar::applyExpressions(float beat, float energy, float jump) {
+    if (restPoints.empty())
+        return;
+    float phrase = fmodf(beat, 32.f);
+    auto pulse = [phrase](float t, float close, float hold, float open) {
+        return smoothstep(t - close, t, phrase) * (1 - smoothstep(t + hold, t + hold + open, phrase));
+    };
+    float blink = 0;
+    for (float t : {2.25f, 10.3f, 17.85f, 23.15f, 28.9f})
+        blink += pulse(t, .13f, .06f, .21f);
+    float wink = pulse(7.47f, .18f, .3f, .21f);
+    float joy = std::max(pulse(15.4f, .28f, .28f, .26f), pulse(31.2f, .24f, .32f, .29f));
+    joy = std::max(joy, clamp(jump, 0.f, 1.f)) * (1 - std::max(blink, wink));
+    float syllable = smoothstep(.05f, .38f, fract(beat)) * (1 - smoothstep(.47f, .9f, fract(beat)));
+    float sing = (.33f + .32f * clamp(energy, 0.f, 1.f)) * syllable *
+                 smoothstep(0.f, .25f, sinf(beat * circleRad / 8)) * (1 - joy);
+    // A split pair of eyelids can substitute for a missing bilateral blink.
+    float both = morphs[Blink].empty() && !morphs[Left].empty() && !morphs[Right].empty() ? blink : 0;
+    float weights[Count]{
+        blink, both + (morphs[Left].empty() ? 0 : wink),     both + (morphs[Left].empty() ? wink : 0), joy,
+        sing,  (.42f + .55f * wink) * (1 - joy) * (1 - sing)};
+    for (const auto& r : restPoints) {
+        auto& v = parts[r.part].points[r.vertex];
+        v.p = r.p;
+        v.n = r.n;
+    }
+    for (int k = 0; k < Count; ++k) {
+        float w = binary[k] ? float(weights[k] > .5f) : weights[k];
+        if (w > 0)
+            for (const auto& d : morphs[k]) {
+                const auto& r = restPoints[d.rest];
+                auto& v = parts[r.part].points[r.vertex];
+                v.p += w * d.p;
+                v.n += w * d.n;
+            }
+    }
 }
 
 void Avatar::deform(const mat4& stage) {
@@ -342,10 +542,61 @@ std::array<mat4, 2> solve(const Step& leg, vec3 offset) {
     vec3 knee = axis * u + bend * sqrtf(std::max(0.f, a * a - u * u));
     return {aim(leg.thigh, knee), aim(leg.shin, d - knee)};
 }
+
+// Alternate a diagonal reach and a two-arm star jump. Only the stage supplies
+// elevation. The rig takes care of preparation, suspension and recovery.
+struct Encore {
+    float strength, air{}, side{}, bend{}, swivel{}, sweep{}, cheer{}, lead{}, bounce{};
+    bool star{};
+
+    Encore(float beat, float energy, float jump) {
+        strength = std::max(clamp(energy, 0.f, 1.f), clamp(jump, 0.f, 1.f));
+        if (strength == 0)
+            return;
+        // Jump already incorporates the energy envelope. Normalize it inside
+        // the pose so blending with the ordinary choreography applies it once.
+        air = smoothstep(0.f, 1.f, jump / strength);
+        float t = std::fmod(beat + 1.4f, 8.f) - 1.4f;
+        star = std::fmod(beat + 1.4f, 16.f) >= 8.f;
+        side = star ? -1.f : 1.f;
+        auto window = [t](float from, float peak, float to) {
+            return smoothstep(from, peak, t) * (1 - smoothstep(peak, to, t));
+        };
+        bend = window(-.85f, -.24f, .21f) + window(.76f, 1.26f, 1.89f);
+        lead = window(-.9f, .34f, 1.48f);
+        // Turn from one shoulder to the other; the head counterturns to keep
+        // eye contact. The side changes only while all directional cues rest.
+        swivel = side * (window(1.32f, 2.32f, 3.15f) - window(2.48f, 3.39f, 4.43f));
+        sweep = smoothstep(1.24f, 1.95f, t) * (1 - smoothstep(3.84f, 4.57f, t));
+        cheer = smoothstep(4.f, 4.76f, t) * (1 - smoothstep(5.77f, 6.54f, t));
+        bounce = sinf(beat * circleRad - .32f);
+    }
+
+    mat4 blend(const mat4& base, const mat4& target) const {
+        return mat4_cast(slerp(quat_cast(base), quat_cast(target), strength));
+    }
+
+    vec4 arms(float s, float swing, bool large) const {
+        // Rebound with bent elbows, then sweep both hands across the torso.
+        float up = .5f + .5f * s * swing;
+        vec4 arm(-.52f + .3f * up, .12f, 1.05f + .46f * bounce, .44f);
+        arm = mix(arm, vec4(-.24f + .58f * s * swivel, .04f, .78f - .59f * s * swivel, .23f), sweep);
+        arm = mix(arm, vec4(-.47f + 1.3f * up, .03f, 1.31f - 1.14f * up, .18f), cheer);
+        arm = mix(arm, vec4(-.92f, .19f, .32f, .32f), bend);
+        vec4 accent = star    ? vec4(.87f + s * .1f, -.08f, .14f, .09f)
+                      : s > 0 ? vec4(.9f, .01f, .04f, .04f)
+                              : vec4(-.37f, .06f, .16f, .15f);
+        arm = mix(arm, accent, std::max(air, lead * .76f));
+        arm.y -= (large ? .33f : .07f) + .49f * std::max(0.f, -s * swivel);
+        return arm;
+    }
+};
 } // namespace
 
-void Avatar::pose(float beat, int song, Placement placement) {
+void Avatar::pose(float beat, int song, Placement placement, float energy, float jump) {
     beat = std::max(0.f, beat);
+    Encore encore(beat, energy, jump);
+    const float power = encore.strength;
     const float phase = beat * circleRad;
     const float pulse = .5f - .5f * cosf(phase);
     const float swing = sinf(.5f * phase), sway = sinf(.25f * phase);
@@ -379,18 +630,33 @@ void Avatar::pose(float beat, int song, Placement placement) {
     // Enter and release on the beat, without freezing the secondary motion.
     float phrase = std::fmod(beat, 16.f);
     float pose = melo ? 1.f - smoothstep(1.05f, 2.f, phrase) + smoothstep(15.25f, 16.f, phrase) : 0.f;
+    if (power > 0)
+        pose *= 1.f - power;
     bool wink = pose > .68f || (bar > 3.28f && (measure & 1));
     bool happy = bar > 3.52f && bar < 3.92f && !(measure & 1);
     int frame = wink ? 3 : happy ? 2 : (measure & 1) || wave > .6f || pulse > .82f ? 1 : 0;
+    if (power > .38f) {
+        if (encore.air > .52f)
+            frame = encore.star ? 2 : 3;
+        else if (encore.cheer > .4f || encore.lead > .35f)
+            frame = 1;
+    }
     vec2 tile = vec2(frame % 2, frame / 2) * .5f;
     for (auto& part : parts)
         for (size_t k = 0; k < part.expressionUV.size(); ++k)
             part.batch.vertices[k].uv = part.expressionUV[k] + tile;
 
+    applyExpressions(beat, energy, jump);
+
     float accent = 1.f - opening;
     float twist = .27f * sway + accent * (.23f * turn * sway + .11f * roll);
     twist = mix(twist, .32f, pose);
     mat4 pelvis = rot(twist, Y) * rot(mix(.065f * roll, -.223f, pose), Z);
+    if (power > 0) {
+        float yaw = .58f * encore.swivel + .17f * encore.side * encore.lead + .11f * roll;
+        float lean = -.13f * encore.side * encore.air + .082f * roll;
+        pelvis = encore.blend(pelvis, rot(yaw, Y) * rot(lean, Z));
+    }
     set("hips", pelvis);
     // Pitch from the waist to bring the face ahead of the voluminous curls.
     // Counter-rotate the neck so that her eyes still meet the audience.
@@ -404,6 +670,24 @@ void Avatar::pose(float beat, int song, Placement placement) {
     set("Orbit.skirt", rot(-.25f * sinf(.25f * phase - .65f) - .15f * turn * sway, Y) *
                            rot(mix(.09f * swing + .07f * drive * cosf(.5f * phase), -.09f, pose), Z) *
                            rot(-.255f * pose, X));
+
+    auto accentJoint = [&](const std::string& name, const mat4& move) {
+        auto it = bones.find(name);
+        if (it == bones.end())
+            return;
+        const auto& n = nodes[it->second];
+        set(name, encore.blend(n.basis * n.motion * n.inverseBasis, move));
+    };
+    if (power > 0) {
+        float turn = encore.swivel;
+        float lift = encore.air * encore.side;
+        accentJoint("spine", rot(.17f * lift - .16f * roll, Z) * rot(.23f * turn, Y) *
+                                 rot(.076f * encore.bend + tilt, X));
+        accentJoint("head", rot(-.34f - tilt + .08f * encore.bounce, X) *
+                                rot(.2f * lift + .1f * turn - .15f * sway, Z) * rot(-.43f * turn, Y));
+        accentJoint("Orbit.skirt", rot(-.39f * turn - .18f * sway, Y) * rot(.14f * roll + .14f * lift, Z) *
+                                       rot(-.16f * encore.air, X));
+    }
 
     // Bind positions in common, forward-facing coordinates. This also works
     // when a 0.x avatar has a 180 degree root or rotated local joint axes.
@@ -422,6 +706,8 @@ void Avatar::pose(float beat, int song, Placement placement) {
     // The ankle goals stay on their original floor marks as the hips shift.
     if (melo)
         x *= mix(placement.percent() > 100 ? .25f : .72f, 1.f, pose);
+    if (power > 0)
+        x = mix(x, height * (.045f * encore.swivel - .042f * stepPulse * (1 - encore.air)), power);
     vec3 travel(x, height, 0);
     for (int i : {-1, 1}) {
         std::string q = i == 1 ? "left" : "right";
@@ -432,6 +718,12 @@ void Avatar::pose(float beat, int song, Placement placement) {
                                            accent * (.09f * turn * lag + .035f * stepPulse - .25f * wave),
                                        Z) *
                                        rot(.12f * sinf(phase - .55f) + .12f * drive * cosf(phase * .5f), X));
+        if (power > 0) {
+            float flutter = .11f * lag + .11f * (encore.air - encore.bend) * s;
+            mat4 trail =
+                rot(flutter - .1f * encore.swivel, Z) * rot(.16f * sinf(phase - .86f) - .11f * encore.air, X);
+            accentJoint("Orbit." + q + "Curl", trail);
+        }
         // Arm elevation, reach, flexion and forearm turn.
         auto arms = [&](Move pattern) -> vec4 {
             switch (pattern) {
@@ -466,11 +758,19 @@ void Avatar::pose(float beat, int song, Placement placement) {
             float tuck = (.54f + .62f * pose * (1.f - pose)) * (1.f - smoothstep(.47f, 1.f, pose));
             arm.y -= melo ? tuck : .34f;
         }
+        if (power > 0)
+            arm = mix(arm, encore.arms(s, swing, placement.percent() > 100), power);
         set(q + "UpperArm", rot(s * arm.x, Z) * rot(-s * arm.y, Y));
         set(q + "LowerArm", rot(s * arm.z, Z) * rot(-s * arm.w, Y));
         set(q + "Hand", rot(s * mix(.38f * cosf(phase), (s > 0 ? -.3f : -.09f), pose), Z) *
                             rot(.32f * drive * sinf(phase) * (1.f - pose), X));
 
+        if (power > 0) {
+            float flick = .37f * cosf(phase + .46f) * (1 - encore.air);
+            float wrist = mix(flick, s > 0 ? -.17f : .22f, encore.air);
+            mat4 flourish = rot(s * wrist, Z) * rot(.39f * encore.bounce, X);
+            accentJoint(q + "Hand", flourish);
+        }
         Step& leg = legs[i == 1 ? 0 : 1];
         leg.side = q;
         leg.crossStep = s < 0 ? pose : 0.f;
@@ -498,6 +798,20 @@ void Avatar::pose(float beat, int song, Placement placement) {
         vec3 kick = s < 0 ? vec3(-.203f, .199f, -.03f) : vec3(-.08f, 0, 0);
         leg.goal = mix(leg.goal, Y * foot.y + height * kick, pose);
         leg.lift = mix(leg.lift, s < 0 ? 1.f : 0.f, pose);
+        if (power > 0) {
+            // Hold the supporting ankle level for the external airborne
+            // transform. The trailing heel folds up and out behind the skirt.
+            float span = length(leg.thigh) + length(leg.shin);
+            bool folded = s * encore.side < 0;
+            float rise = folded ? .39f : 0.f;
+            vec3 leap = Y * foot.y + span * vec3(s * (folded ? .38f : .2f), rise, folded ? -.23f : .02f);
+            float tap = leg.lift * (1 - encore.bend);
+            vec3 skip = Y * foot.y + vec3(s * (p.x + .026f * tap) * height, .19f * tap * span,
+                                          p.y * height - .28f * tap * span);
+            leg.goal = mix(leg.goal, mix(skip, leap, encore.air), power);
+            leg.lift = mix(leg.lift, mix(tap, folded ? 1.f : 0.f, encore.air), power);
+            leg.crossStep = mix(leg.crossStep, folded ? -.52f * s * encore.air : 0.f, power);
+        }
         float radius = length(leg.thigh) + length(leg.shin);
         vec3 d = leg.goal - leg.pivot;
         float extension = sqrtf(std::max(0.f, radius * radius - (d.x - x) * (d.x - x) - d.z * d.z));
@@ -505,6 +819,8 @@ void Avatar::pose(float beat, int song, Placement placement) {
     }
     // Bend both knees into the downbeat and rise on the upbeat.
     travel.y -= (.005f + .028f * (1.f - pulse)) * height;
+    if (power > 0)
+        travel.y -= power * height * (.024f * encore.bend + .005f * pulse * (1 - encore.air));
     for (auto& leg : legs) {
         float s = leg.side == "left" ? 1.f : -1.f;
         auto [thigh, shin] = solve(leg, travel);
@@ -513,10 +829,13 @@ void Avatar::pose(float beat, int song, Placement placement) {
             shoe = rot(-.95f * pose, Z) * rot(1.35f * pose, Y) * shoe;
         else
             shoe = rot(.62f * pose, Y) * shoe;
+        if (power > 0 && s * encore.side < 0)
+            shoe = rot(.51f * s * encore.air * power, Z) * rot(-.62f * s * encore.air * power, Y) * shoe;
         set(leg.side + "UpperLeg", transpose(pelvis) * thigh);
         set(leg.side + "LowerLeg", transpose(thigh) * shin);
         set(leg.side + "Foot", transpose(shin) * shoe);
     }
+    poseCostume(*this);
     for (size_t i : order) {
         auto& n = nodes[i];
         n.world = n.local * n.motion;

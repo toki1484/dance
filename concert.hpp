@@ -189,9 +189,9 @@ struct Concert {
         }
     }
 
-    void podium(const Avatar& dancer, Placement place, bool playing) {
+    void podium(const Avatar& dancer, Placement place, bool playing, vec3 floorShift, vec3 singerShift) {
         float radius = playing ? (wide ? 21.f : 16.7f) : 22.f;
-        vec3 center(0, place.y() + lift - .4f, place.z());
+        vec3 center = vec3(0, place.y() - .4f, place.z()) + floorShift;
         const vec3 up(0, .90631f, .42262f), along(0, -.42262f, .90631f);
         auto at = [&](int i, float r, float h) {
             auto d = radial(circleRad * i / 80);
@@ -215,7 +215,7 @@ struct Concert {
             accents.halo(at(i, radius, 0), 4.4f, 2.1f, ice, .14f);
         }
         for (auto ankle : dancer.ankles) {
-            vec3 q = ankle + Y * lift - center;
+            vec3 q = ankle + singerShift - center;
             auto p = center + X * q.x + along * (dot(q, along) + 1);
             deck.halo(p, 7.8, 3.1, 0x090924, .86f / (1 + std::max(0.f, dot(q, up) - 3) * .25f));
         }

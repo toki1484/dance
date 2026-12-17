@@ -1,4 +1,5 @@
 #pragma once
+#include "live_meter.hpp"
 #include <array>
 #include <vector>
 #include <cmath>
@@ -24,6 +25,7 @@ inline const Song songs[] = {{"Lemon Orbit", 108, 62, {0, 7, 9, 5}, {4, 7, 9, 7,
                              {"Star Relay", 144, 61, {9, 7, 5, 0}, {16, 12, 9, 7, 11, 7, 5, 7}, 0xff69d2},
                              {"Neon Comet", 150, 60, {5, 9, 2, 7}, {9, 16, 12, 19, 17, 14, 12, 11}, 0x49baff},
                              {"Supernova", 160, 62, {9, 5, 7, 4}, {12, 11, 9, 16, 14, 12, 19, 16}, 0xff5578}};
+inline constexpr const char* difficulties[] = {"EASY", "NORMAL", "HARD"};
 constexpr int rate = 44100, endBeat = 104;
 constexpr float circleRad = 6.28318530718f;
 struct Note {
@@ -35,7 +37,9 @@ struct Note {
     int headGrade = -1;
     double end() const { return beat + duration; }
 };
-inline std::vector<Note> chart(int id) {
+inline std::vector<Note> chart(int id, int difficulty = 1) {
+    if (difficulty < 0 || difficulty > 2)
+        throw std::out_of_range("Unknown chart difficulty");
     std::vector<Note> out;
     // Give each finger a full beat between a tail (or tap) and the next head.
     std::array<double, 4> ready{};
@@ -52,21 +56,35 @@ inline std::vector<Note> chart(int id) {
         }
         throw std::logic_error("No free lane for chart note");
     };
+    auto strike = [&](double beat, int lane, bool pair, double duration = 0.) {
+        if (pair && (ready[lane] > beat || ready[lane ^ 2] > beat))
+            lane ^= 1; // switch between D+J and F+K, adjacent buttons on XInput
+        add(beat, lane, duration);
+        if (pair)
+            add(beat, lane ^ 2);
+        return lane;
+    };
     constexpr double lengths[] = {2, 1.5, 1, 2.5, 1.5, 2};
+    const bool hard = difficulty == 2;
     int pairInterval = id < 3 ? 96 : id < 7 ? 24 : 16;
     for (int i = 0; i < 96; i++) {
         double beat = 4. + i;
         int lane = (songs[id].hook[i % 8] + i / 8 + id + i) % 4;
-        bool pair = i % pairInterval == 10;
-        // One downbeat hold every two bars. Paired taps occur between holds.
-        if (pair && (ready[lane] > beat || ready[lane ^ 2] > beat))
-            lane ^= 1; // switch between D+J and F+K, adjacent buttons on XInput
-        add(beat, lane, i % 8 == 4 ? lengths[i / 8 % 6] : 0.);
-        if (pair)
-            add(beat, lane ^ 2);
-        bool upbeat = (i % 8 == 2 && i > 2 && (!pair || id >= 7)) || i == 88;
-        if (upbeat || i % 8 == 6 || (id >= 3 && i % 4 == 1) || (id >= 7 && i % 4 == 3))
-            add(beat + .5, (lane + 1 + i % 3) % 4);
+        if (difficulty == 0) {
+            // Leave space to release the hold and move into each LEAN cue.
+            int step = i % 16;
+            if (step != 5 && step != 7 && step != 9 && step != 15)
+                add(beat, lane, step == 4 ? 1.5 : 0.);
+            continue;
+        }
+        bool pair = hard ? i % 8 == 2 : i % pairInterval == 10;
+        lane = strike(beat, lane, pair, i % 8 == 4 ? lengths[i / 8 % 6] : 0.);
+        // Keep the original NORMAL accents. HARD adds eighth-note runs
+        // around each hold and a two-key pickup into the next two bars.
+        bool upbeat = (i % 8 == 2 && i > 2 && (!pair || id >= 7)) || i == 88 || i % 8 == 6 ||
+                      (id >= 3 && i % 4 == 1) || (id >= 7 && i % 4 == 3);
+        if (hard ? i % 8 != 4 : upbeat)
+            strike(beat + .5, (lane + 1 + i % 3) % 4, hard && i % 8 == 7);
     }
     return out;
 }
@@ -115,6 +133,8 @@ struct Flight {
     static float z(float t) { return -44.f + (keyboardZ + 44.f) * t; }
 };
 struct Game {
+    LiveMeter live;
+    int difficulty = 1;
     int id = 0, hp = 100, score = 0, combo = 0, best = 0, counts[4] = {}, bonus = 0, grade = -1, hitLane = 0;
     double beat = 0, last = -10, flash = -10, fever = -10;
     // Each side of a chord gets its own grace interval. A late press must
@@ -125,15 +145,26 @@ struct Game {
         int grade = 3;
     };
     std::array<Hit, 4> hits{};
+    // A head phrase starts at a side target and resolves at the centre.
+    // If the side was hit with a key, releasing that key counts as centre.
     int gate = 12, side = -1;
+    int home = 0, returns = 0, headPoints = 0, headSide = 0;
+    bool manualHome = false;
+    static constexpr float sideMM = 18, homeMM = 7;
+    static constexpr double headWindow = .45;
     std::vector<Note> notes;
-    bool over() const { return hp <= 0 || beat >= endBeat; }
-    void start(int song) {
+    // For a local recording, beat 4 is frame zero of the source. The last
+    // playable beat and the end of the results lead-out are distinct.
+    double localBpm = 0, musicEnd = 100, finishBeat = endBeat;
+    double tempo() const { return localBpm > 0 ? localBpm : songs[id].bpm; }
+    bool over() const { return hp <= 0 || beat >= finishBeat; }
+    void start(int song, int difficulty = 1) {
         *this = Game{};
         id = song;
-        notes = chart(id);
+        this->difficulty = difficulty;
+        notes = chart(id, difficulty);
     }
-    double seconds(double beats) const { return beats * 60 / songs[id].bpm; }
+    double seconds(double beats) const { return beats * 60 / tempo(); }
     bool holding(int lane) const {
         return std::any_of(notes.begin(), notes.end(),
                            [lane](const Note& n) { return n.lane == lane && n.holding; });
@@ -143,6 +174,7 @@ struct Game {
         last = beat;
         hitLane = lane;
         counts[g]++;
+        live.record(g, beat);
         hits[lane] = {beat, g};
         if (g == 3) {
             hp = std::max(0, hp - 10);
@@ -170,7 +202,42 @@ struct Game {
                 return;
             }
     }
-    void tick(double b, float lean) {
+    void headBeat(float lean, bool tracked, int manual) {
+        while (gate < beat - headWindow) {
+            gate += 16;
+            side = -side;
+        }
+        if (home) {
+            if (beat > home + headWindow || (!tracked && !manualHome)) {
+                home = 0;
+            } else if (std::abs(beat - home) <= headWindow &&
+                       (manualHome ? manual == 0 : !manual && std::abs(lean) <= homeMM)) {
+                ++returns;
+                score += 500;
+                flash = beat;
+                headPoints = 500;
+                headSide = 0;
+                home = 0;
+            }
+        }
+        if (gate >= musicEnd || std::abs(beat - gate) > headWindow)
+            return;
+        const float position = manual ? float(manual) : lean;
+        if ((!manual && !tracked) || !std::isfinite(position) || position * side < sideMM)
+            return;
+        score += 1500;
+        ++bonus;
+        flash = beat;
+        headPoints = 1500;
+        headSide = side;
+        if (gate + 4 < musicEnd) {
+            home = gate + 4;
+            manualHome = manual != 0;
+        }
+        gate += 16;
+        side = -side;
+    }
+    void tick(double b, float lean, bool tracked = true, int manual = 0) {
         if (over())
             return;
         beat = std::max(beat, b);
@@ -186,17 +253,7 @@ struct Game {
                     return;
             }
         }
-        if (gate < 100 && std::abs(beat - gate) <= .45 && lean * side >= 18) {
-            score += 1500;
-            bonus++;
-            flash = beat;
-            gate += 16;
-            side = -side;
-        }
-        while (gate < beat - .45) {
-            gate += 16;
-            side = -side;
-        }
+        headBeat(lean, tracked, manual);
     }
     void press(int lane) {
         if (over() || holding(lane))

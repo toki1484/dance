@@ -6,14 +6,14 @@
 
 int main() {
     std::set<uint64_t> unique;
-    for (int id = 0; id < int(std::size(songs)); id++) {
+    auto checkMusic = [&](int id, int level) {
         auto start = std::chrono::steady_clock::now();
-        auto samples = compose(id);
+        auto samples = compose(id, level);
         auto elapsed =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)
                 .count();
         Game game;
-        game.start(id);
+        game.start(id, level);
         auto sampleAt = [&](double beat) { return size_t(std::lround(game.seconds(beat) * rate)); };
         if (samples.size() < sampleAt(endBeat))
             throw std::runtime_error("missing ending");
@@ -26,7 +26,7 @@ int main() {
             energy += double(x) * x;
         }
         if (!unique.insert(hash).second)
-            throw std::runtime_error("duplicate song");
+            throw std::runtime_error("duplicate song or arrangement");
         double rms = std::sqrt(energy / samples.size()) / 32768.;
         if (rms < .08 || rms > .48)
             throw std::runtime_error("bad loudness");
@@ -47,7 +47,11 @@ int main() {
         }
         if (game.counts[0] != int(game.notes.size()))
             throw std::runtime_error("grid mismatch");
-        std::cout << songs[id].title << "   " << game.seconds(endBeat) << " s   " << game.counts[0]
-                  << " notes   " << 20 * std::log10(rms) << " dBFS RMS   " << elapsed << " ms render\n";
-    }
+        std::cout << songs[id].title << " " << difficulties[level] << "   " << game.seconds(endBeat)
+                  << " s   " << game.counts[0] << " notes   " << 20 * std::log10(rms) << " dBFS RMS   "
+                  << elapsed << " ms render\n";
+    };
+    for (int id = 0; id < int(std::size(songs)); ++id)
+        for (int level = 0; level < int(std::size(difficulties)); ++level)
+            checkMusic(id, level);
 }

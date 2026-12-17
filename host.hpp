@@ -40,10 +40,14 @@ class Host {
                 return 0;
             case WM_DROPFILES: {
                 auto drop = reinterpret_cast<HDROP>(a);
-                std::wstring path(DragQueryFileW(drop, 0, nullptr, 0) + 1, L'\0');
-                path.resize(DragQueryFileW(drop, 0, path.data(), DWORD(path.size())));
+                UINT count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
+                for (UINT i = 0; i < count; ++i) {
+                    std::wstring path(DragQueryFileW(drop, i, nullptr, 0) + 1, L'\0');
+                    path.resize(DragQueryFileW(drop, i, path.data(), DWORD(path.size())));
+                    if (!path.empty())
+                        self->dropped.emplace_back(path);
+                }
                 DragFinish(drop);
-                self->dropped = path;
                 return 0;
             }
             }
@@ -109,6 +113,8 @@ class Host {
         };
         emit(XINPUT_GAMEPAD_DPAD_LEFT, VK_LEFT);
         emit(XINPUT_GAMEPAD_DPAD_RIGHT, VK_RIGHT);
+        emit(XINPUT_GAMEPAD_DPAD_UP, VK_UP);
+        emit(XINPUT_GAMEPAD_DPAD_DOWN, VK_DOWN);
         emit(XINPUT_GAMEPAD_START, playing ? 'P' : VK_RETURN);
         emit(XINPUT_GAMEPAD_BACK, VK_ESCAPE);
         constexpr int menuKeys[] = {VK_F2, VK_RETURN, 'V', VK_ESCAPE};
@@ -133,7 +139,7 @@ class Host {
     HDC dc = nullptr;
     bool changed = false, quit = false;
     std::vector<Press> presses;
-    std::filesystem::path dropped;
+    std::vector<std::filesystem::path> dropped;
     bool active() const {
         DWORD pid = 0;
         GetWindowThreadProcessId(GetForegroundWindow(), &pid);
