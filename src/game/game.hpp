@@ -175,7 +175,7 @@ struct Game {
     }
     // A head phrase starts at a side target and resolves at the centre.
     // If the side was hit with a key, releasing that key counts as centre.
-    int gate = 12, route = 0; // Left = LOVE, right = BEAT. Last choice is the finale.
+    int gate = 12, route = 0, previousRoute = 0; // Left = LOVE, right = BEAT. Last choice is the finale.
     double chosenAt = -10, linkAt = -10, linkUntil = -10;
     int progress = 0, links = 0;
     int goal() const { return route < 0 ? 3 : 2; }
@@ -300,6 +300,7 @@ struct Game {
         ++bonus;
         flash = beat;
         headPoints = 1500;
+        previousRoute = route;
         route = headSide = position < 0 ? -1 : 1;
         chosenAt = beat;
         linkUntil = std::min(musicEnd, gate + 16 - headWindow);

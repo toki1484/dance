@@ -27,16 +27,29 @@ struct Show : Highway {
         palms = dancer.hands;
         // Preserve side clearance for both eyes at a 385 mm viewing distance,
         // including off-axis views. Reuse these limits in each layout.
-        for (auto& part : dancer.parts)
-            for (auto& v : part.batch.vertices) {
-                auto p = v.p;
-                float edge = std::max(.26f * p.z, -.08f * p.z);
-                bounds.left = std::max(bounds.left, -p.x + edge);
-                bounds.right = std::max(bounds.right, p.x + edge);
-                bounds.top = std::max(bounds.top, p.y + .25f * std::max(0.f, p.z));
-                bounds.front = std::max(bounds.front, p.z);
-                bounds.clearance = std::min(bounds.clearance, .46631f * (p.y + 68.04f) - p.z);
+        auto include = [&](vec3 p) {
+            float edge = std::max(.26f * p.z, -.08f * p.z);
+            bounds.left = std::max(bounds.left, -p.x + edge);
+            bounds.right = std::max(bounds.right, p.x + edge);
+            bounds.top = std::max(bounds.top, p.y + .25f * std::max(0.f, p.z));
+            bounds.front = std::max(bounds.front, p.z);
+            bounds.clearance = std::min(bounds.clearance, .46631f * (p.y + 68.04f) - p.z);
+        };
+        for (const auto& part : dancer.parts)
+            for (const auto& v : part.batch.vertices)
+                include(v.p);
+        // Include both ends of the mic in the per-eye safety envelope.
+        if (dancer.micSize > 0) {
+            vec3 delta = dancer.micTip - dancer.hands[1];
+            if (length(delta) > .00001f) {
+                vec3 base = dancer.hands[1] - .065f * dancer.micSize * normalize(delta);
+                for (float side : {-1.f, 1.f}) {
+                    vec3 extra(side, 1.f, 1.f);
+                    include(dancer.micTip + extra * .025f * dancer.micSize);
+                    include(base + extra * .014f * dancer.micSize);
+                }
             }
+        }
     }
     void travel(Placement placement) {
         const float theta = (beat - .5f) * circleRad / 8;

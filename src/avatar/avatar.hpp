@@ -48,6 +48,9 @@ struct Avatar {
     // Model left, then model right (the high-five hand), before the stage offset.
     std::array<vec3, 2> hands{};
 
+    vec3 micTip{};
+    float micSize = 0;
+
     Avatar() = default;
     Avatar(const Avatar&) = delete;
     Avatar& operator=(const Avatar&) = delete;
@@ -78,7 +81,7 @@ struct Avatar {
                 glDeleteTextures(1, &name);
         }
     };
-    enum Expression { Blink, Left, Right, Happy, Vowel, Smile, Count };
+    enum Expression { Blink, Left, Right, Happy, Aa, Ih, Ou, Ee, Oh, Smile, OpenSmile, Gentle, Focus, Count };
     struct Rest {
         unsigned part, vertex;
         vec3 p, n;
@@ -90,7 +93,8 @@ struct Avatar {
     std::vector<Rest> restPoints;
     std::array<std::vector<Delta>, Count> morphs;
     std::array<bool, Count> binary{};
-    void applyExpressions(float beat, float energy, float jump, const Reaction& reaction);
+    void applyExpressions(float beat, float energy, float jump, const Reaction& reaction, float sing = 0.f,
+                          float cute = 0.f, float cool = 0.f);
 
     std::map<int, Image> images;
     std::vector<size_t> order;

@@ -32,19 +32,28 @@ class Duet {
             if (age >= 0 && age <= Game::Stroke::duration)
                 r.touch[i] = float(age);
         }
+        r.previousRoute = g.previousRoute;
+        r.routeMix = ramp((g.beat - g.chosenAt) / .7);
         if (g.gate < g.musicEnd)
             r.choice = ramp(g.beat - g.gate + 4);
+        // Ease out after an unanswered cue too. The next target is exactly
+        // sixteen beats away, even for short imported tracks.
+        if (g.gate >= 22 && g.gate - 16 < g.musicEnd && g.chosenAt < g.gate - 16 - Game::headWindow)
+            r.choice = std::max(r.choice, 1 - ramp((g.beat - (g.gate - 16) - Game::headWindow) / .65));
         if (g.route)
             r.choice = std::max(r.choice, 1.f - ramp(g.beat - g.chosenAt));
         if (g.returns && !g.headSide) {
             auto since = g.beat - g.flash;
-            r.highFive = ramp(since / .20) * (1 - ramp((since - .55) / 1.25));
+            r.highFive = ramp(since / .34) * (1 - ramp((since - .55) / 1.25));
         }
         for (auto hit : g.hits)
             if (!hit.grade)
                 r.perfect = std::max(r.perfect, 1.f - ramp((g.beat - hit.beat) / .7));
-        if (g.grade == 3)
-            r.cheer = 1.f - ramp((g.beat - g.last) / 1.3);
+        for (auto hit : g.hits) {
+            double t = g.beat - hit.beat;
+            if (hit.grade == 3)
+                r.cheer = std::max(r.cheer, ramp(t / .2) * (1.f - ramp(t / 1.3)));
+        }
         return r;
     }
 };

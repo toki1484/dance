@@ -16,6 +16,7 @@ int main() {
     assert(frame(1.3f, -25, true).gaze > .9f);
     g.tick(12, 25);
     assert(g.route == 1 && g.score == 1500 && g.goal() == 2);
+    assert(frame(2, 25).routeMix == 0 && frame(2, 25).previousRoute == 0);
     assert(frame(2, 25).route == 1);
     g.tick(12.1, -25);
     assert(g.route == 1 && g.bonus == 1);
@@ -37,6 +38,12 @@ int main() {
     assert(frame(5, 0).highFive == 0);
     g.tick(28, 0, false, -25);
     assert(g.route == -1 && g.goal() == 3 && g.linking() && !g.progress);
+    assert(frame(5, 0).routeMix == 0 && frame(5, 0).previousRoute == 1);
+    g.tick(28.35, 0, false, -25);
+    assert(std::abs(frame(5, 0).routeMix - .5f) < .001f);
+    g.tick(28.75, 0, false, -25);
+    assert(frame(5, 0).routeMix == 1);
+
     g.judge(1, 0);
     g.judge(2, 0);
     g.judge(3, 0);

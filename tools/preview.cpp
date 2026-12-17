@@ -1,6 +1,8 @@
 // Optional headless EGL integration test, plus deterministic gameplay capture.
 // The game executable has no auto-play path.
 #include "render/stage.hpp"
+#include "avatar/performance.hpp"
+#include "avatar/footwork.hpp"
 #include "audio/synth.hpp"
 #include <mn1/target.hpp>
 #include <EGL/egl.h>
@@ -488,7 +490,11 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
 // Render the same timestamp through both viewport layouts. All controls
 // and charts belong to the game. Only this test harness simulates presses.
 void samples(Stage& st, Avatar& a, bool save) {
-    for (int j = 0; j <= 30; j++) {
+    const float t[] = {0,     2.25f, 4.1f,   8.16f,  9.32f,  14.12f, 17.2f,  0,      104, 16.5f,
+                       18.5f, 20.4f, 22.4f,  0,      0,      32.55f, 0,      0,      0,   23,
+                       104,   4.2f,  16.45f, 10.35f, 14.24f, 16.34f, 30.18f, 30.58f, 0,   104,
+                       34.2f, 6.35f, 8.54f,  13.34f, 29.32f, 14.84f, 31.33f, 19.25f};
+    for (int j = 0; j < int(std::size(t)); j++) {
         auto& g = st.game;
         bool easy = j == 13 || (j >= 17 && j <= 21);
         g.start(j >= 9 ? 7 : 0, easy ? 0 : j >= 9 ? 2 : 1);
@@ -512,9 +518,6 @@ void samples(Stage& st, Avatar& a, bool save) {
         st.controls = j >= 17 ? Controls::DualSense : j == 13 ? Controls::XInput : Controls::Keyboard;
         st.paused = j == 21;
         st.studio = j == 7;
-        float t[] = {0,      2.25f,  4.1f,   8.16f,  9.32f,  14.12f, 17.2f, 0,   104,  16.5f, 18.5f,
-                     20.4f,  22.4f,  0,      0,      32.55f, 0,      0,     0,   23,   104,   4.2f,
-                     16.45f, 10.35f, 14.24f, 16.34f, 30.18f, 30.58f, 0,     104, 34.2f};
         for (auto& n : g.notes) {
             if (n.beat > t[j] || j == 19 || j == 20)
                 break;
@@ -540,7 +543,24 @@ void samples(Stage& st, Avatar& a, bool save) {
                 check(j != 23 || st.fx.choice > .9f, "Missing route prompt");
                 check(j != 24 || st.fx.route == -1, "Missing LOVE");
                 check(j != 25 || st.fx.highFive > .9f, "Missing high five");
-                check(j < 26 || st.fx.route == 1, "Missing BEAT");
+                check(t[j] < 28 || st.fx.route == 1, "Missing BEAT");
+                if (j >= 31) {
+                    bool singing = j == 31 || j == 32;
+                    check((a.micSize > 0) == singing && st.microphone.vertices.empty() != singing,
+                          "Mic cue missed");
+                    if (singing) {
+                        float reach = length(a.micTip - a.hands[1]) / a.micSize;
+                        check(reach > .068f && reach < .109f, "Mic detached from grip");
+                        for (auto& v : st.microphone.vertices) {
+                            vec3 q = v.p + st.singerShift;
+                            check(q.z < st.placement.frontLimit() && q.z < .46631f * (q.y + 68.04f),
+                                  "Mic depth clipped");
+                            if (!wide)
+                                check((385 * std::abs(q.x) + 64 * std::abs(q.z)) / (385 - q.z) < 34.02f,
+                                      "Mic outside panel");
+                        }
+                    }
+                }
                 check(j != 30 || st.prismActive, "Missing PRISM");
                 for (int lane = 0; lane < 4; ++lane) {
                     auto palm = st.palms[lane < 2 ? 1 : 0] + st.singerShift;
@@ -582,6 +602,28 @@ void samples(Stage& st, Avatar& a, bool save) {
 // Check the moving model rather than estimating parallax from the stage.
 // Both captures retain the same HUD, lighting, platform and contact shadows.
 void liveTest(Stage& st, Avatar& dancer) {
+    // Verify each four-beat change including the wrap into a new phrase.
+    for (int route : {-1, 0, 1}) {
+        Reaction r;
+        r.route = route;
+        for (int k = 0; k <= endBeat * 16; ++k) {
+            float b = k / 16.f;
+            Performance m(b, 0, r);
+            check(std::abs(m.sing + m.cute + m.cool - 1) < 1e-5f, "Invalid choreography blend");
+            if (b == 6 || b == 21)
+                check(m.sing == 1, "Missing vocal line");
+            if (b == 14 && route)
+                check((route < 0 ? m.cute : m.cool) == 1, "Wrong dance choice");
+            auto left = footwork(b, 1, m.sing, m.cute, m.cool);
+            auto right = footwork(b, -1, m.sing, m.cute, m.cool);
+            check(left.offset.y >= 0 && right.offset.y >= 0 && std::min(left.offset.y, right.offset.y) == 0,
+                  "Both feet lifted in a grounded step");
+            if (k % 64 == 0)
+                check(length(left.offset - vec3(.073f, 0, 0)) < 1e-5f &&
+                          length(right.offset + vec3(.073f, 0, 0)) < 1e-5f,
+                      "Uneven four-beat footwork transition");
+        }
+    }
     mn1::Target target;
     GLuint array;
     glGenTextures(1, &array);

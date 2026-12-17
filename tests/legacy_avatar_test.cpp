@@ -120,5 +120,35 @@ int main() {
     writeModel(file, doc);
     avatar.load(file);
     assert(!avatar.legacy && near(face(2.25f).x, .02f));
+
+    // Encode the vowels as distinct depths on the same mouth vertex. Doubling
+    // each weight leaves room for dynamics without overlapping the ranges.
+    struct Vowel {
+        const char *legacy, *modern;
+        float beat, weight;
+    };
+    constexpr Vowel vowels[] = {{"a", "aa", 6.6f, .05f}, {"i", "ih", 9.7f, .1f}, {"u", "ou", 5.2f, .2f},
+                                {"e", "ee", 5.9f, .4f}, {"o", "oh", 8.3f, .8f}};
+    auto legacy = fixture();
+    auto& groups = legacy["extensions"]["VRM"]["blendShapeMaster"]["blendShapeGroups"];
+    groups = J::array();
+    for (const auto& v : vowels) {
+        J group{{"presetName", v.legacy}};
+        group["binds"].push_back({{"mesh", 0}, {"index", 1}, {"weight", v.weight * 100}});
+        groups.push_back(group);
+        modern["expressions"]["preset"][v.modern]["morphTargetBinds"].push_back(
+            {{"node", 10}, {"index", 1}, {"weight", v.weight}});
+    }
+    for (const auto* model : {&legacy, &doc}) {
+        writeModel(file, *model);
+        avatar.load(file);
+        for (const auto& v : vowels) {
+            float z = face(v.beat).z;
+            assert(z > .05f * v.weight && z <= .1f * v.weight);
+            assert(near(face(v.beat).z, z)); // paused frame
+            assert(near(face(7.8f).z, 0));   // breath between phrases
+            assert(near(face(v.beat).z, z)); // seek back to the syllable
+        }
+    }
     fs::remove(file);
 }

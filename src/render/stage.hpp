@@ -1,10 +1,12 @@
 #pragma once
 #include "duet_view.hpp"
+#include "microphone.hpp"
 #include "audio/music_library.hpp"
 #include "track_label.hpp"
 enum Mode { Menu, Playing, Result };
 struct Stage : DuetView {
     Renderer renderer;
+    Batch microphone;
     localmusic::Library library;
     std::array<TrackLabel, 10> names;
     TrackLabel avatarName;
@@ -566,6 +568,10 @@ struct Stage : DuetView {
         showReaction(response, mode != Menu && prism(medals()));
         if (!diagnostic && !help && !albumOpen) {
             dancer.pose(beat, studio ? 0 : style(), placement, energy, jump, response);
+            microphone.vertices.clear();
+            if (dancer.micSize > 0)
+                drawMicrophone(microphone, dancer.hands[1], dancer.micTip, dancer.micSize * .79f,
+                               game.route < 0 ? love : electric);
             dancer.uploadPose();
             measure(dancer);
         }
@@ -669,6 +675,8 @@ struct Stage : DuetView {
             glEnable(GL_DEPTH_TEST);
             renderer.offset(singerShift, true);
             dancer.draw(renderer, model < 2);
+            if (dancer.micSize > 0)
+                renderer.draw(microphone);
             renderer.offset(vec3(0));
             glDisable(GL_DEPTH_TEST);
         }
