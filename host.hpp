@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <algorithm>
 #include <utility>
+#include <optional>
 
 struct Press {
     int key;
@@ -21,6 +22,7 @@ struct Press {
 class Host {
     HGLRC gl = nullptr;
     glm::vec2 previewOffset{0};
+    RECT viewport{};
     WORD buttons = 0;
     DWORD port = 0;
     ULONGLONG nextPoll = 0;
@@ -139,6 +141,7 @@ class Host {
     HDC dc = nullptr;
     bool changed = false, quit = false;
     std::vector<Press> presses;
+    std::optional<glm::vec2> click;
     std::vector<std::filesystem::path> dropped;
     bool active() const {
         DWORD pid = 0;
@@ -184,11 +187,22 @@ class Host {
     }
     bool pump(bool playing) {
         presses.clear();
+        click.reset();
         dropped.clear();
         MSG m;
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
             if (m.message == WM_QUIT)
                 quit = true;
+            if (!playing && m.hwnd == window && m.message == WM_LBUTTONDOWN) {
+                POINT p{short(LOWORD(m.lParam)), short(HIWORD(m.lParam))};
+                // Menu buttons are at z = 0, fixed on the panel even as the
+                // mouse moves the virtual camera. Ignore the letterbox area.
+                if (PtInRect(&viewport, p)) {
+                    float x = float(p.x - viewport.left) / (viewport.right - viewport.left);
+                    float y = float(p.y - viewport.top) / (viewport.bottom - viewport.top);
+                    click = glm::vec2((x - .5f) * (landscape ? 16.f / 9 : .5f), .5f - y) * 136.08f;
+                }
+            }
             if (playing && (m.message == WM_KEYUP || m.message == WM_SYSKEYUP)) {
                 for (int i = 0; i < 4; ++i)
                     if (m.wParam == WPARAM(laneKeys[i]) && !(buttons & laneButtons[i]))
@@ -218,11 +232,11 @@ class Host {
         int x = (r.right - w) / 2, y = (r.bottom - h) / 2;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(x, y, w, h);
-        RECT panel{x, y, x + w, y + h};
+        viewport = {x, y, x + w, y + h};
         POINT p{};
         glm::vec2 offset(0);
         if (GetCursorPos(&p) && WindowFromPoint(p) == window && ScreenToClient(window, &p) &&
-            PtInRect(&panel, p)) {
+            PtInRect(&viewport, p)) {
             offset.x = 50.f * (2.f * (p.x - x) / w - 1.f);
             offset.y = 24.f * (1.f - 2.f * (p.y - y) / h);
         }

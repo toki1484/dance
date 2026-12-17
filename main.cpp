@@ -2,7 +2,7 @@
 #include "runtime.hpp"
 #include "player.hpp"
 #include "stage.hpp"
-#include "avatar_source.hpp"
+#include "avatar_library.hpp"
 #include "scores.hpp"
 #include "music_import.hpp"
 #include <mn1/session.hpp>
@@ -10,7 +10,7 @@
 #include <optional>
 #include <memory>
 #include <chrono>
-#include <cwchar>
+#include <commdlg.h>
 
 extern "C" {
 __declspec(dllexport) DWORD NvOptimusEnablement = 1;
@@ -261,61 +261,15 @@ struct App {
     Avatar dancer;
     Player music;
     localmusic::Importer importer;
-    std::vector<fs::path> models{"assets/Melo.vrm", "assets/Seren.vrm", "assets/Lumi.vrm"};
+    AvatarLibrary models;
     std::wstring caption;
     bool pcOnly;
     App(Host& h, std::ostream& out, fs::path path, Launch options)
         : host(h), log(out), data(std::move(path)), xr(log, options), pcOnly(options.pc) {
         stage.diagnostic = options.diagnostic;
-        std::error_code ec;
-        // Search avatars/ first, then beside the executable. Keep only one
-        // copy of XYNA when both the archive and extracted model are present.
-        std::vector<fs::path> candidates;
-        for (auto folder : {fs::path("avatars"), fs::path(".")}) {
-            auto first = candidates.size();
-            for (fs::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
-                if (!it->is_regular_file(ec))
-                    continue;
-                auto file = it->path();
-                if (isXynaName(file))
-                    candidates.push_back(file);
-                else if (folder == "avatars" && !_wcsicmp(file.extension().c_str(), L".vrm"))
-                    models.push_back(file);
-            }
-            std::sort(candidates.begin() + first, candidates.end());
-        }
-        std::sort(models.begin() + 3, models.end());
-        for (const auto& candidate : candidates) {
-            try {
-                dancer.load(candidate);
-                stage.model = int(models.size());
-                models.push_back(candidate);
-                log << "Avatar: " << candidate.u8string() << std::endl;
-                break;
-            } catch (const std::exception& e) {
-                log << "Skipping XYNA: " << e.what() << std::endl;
-            }
-        }
-        auto preferred = std::find_if(models.begin() + 3, models.end(), [](const fs::path& path) {
-            return !_wcsicmp(path.filename().c_str(), L"default.vrm");
-        });
-        if (preferred != models.end())
-            stage.customDefault = int(preferred - models.begin());
-        if (stage.model == 0 && preferred != models.end()) {
-            try {
-                dancer.load(*preferred);
-                stage.model = stage.customDefault;
-                log << "Avatar: avatars/default.vrm" << std::endl;
-            } catch (const std::exception& e) {
-                // Skip the invalid entry so V can still reach the other models.
-                log << "Cannot load avatars/default.vrm, using Melo: " << e.what() << std::endl;
-                models.erase(preferred);
-                stage.customDefault = -1;
-            }
-        }
-        if (stage.model == 0)
-            dancer.load(models[0]);
-        stage.xyna = isXynaName(models[stage.model]);
+        std::ifstream avatar(data / "avatar.txt");
+        auto initial = models.start(avatar, [&](const auto& file) { return loadAvatar(file); });
+        showAvatar(initial);
         std::ifstream in(data / "scores.txt");
         auto saved = readScores(in);
         stage.offset = saved.offset;
@@ -340,19 +294,68 @@ struct App {
             DeleteFileW(temp.c_str());
         }
     }
-    bool choose(int index, bool dropped = false) {
+    bool loadAvatar(const fs::path& path) {
         try {
-            dancer.load(models.at(index));
-            stage.model = index;
-            stage.xyna = isXynaName(models[stage.model]);
+            dancer.load(path);
             return true;
         } catch (const std::exception& e) {
             log << "VRM: " << e.what() << std::endl;
-            if (dropped)
-                MessageBoxW(host.window, L"VRM を読み込めませんでした。別のファイルをお試しください。", title,
-                            MB_ICONWARNING);
             return false;
         }
+    }
+    void showAvatar(int index) {
+        const auto& path = models.files[index];
+        stage.model = index;
+        stage.xyna = isXynaName(path);
+        if (stage.customModel())
+            stage.avatarName.set(path, stage.text.texture, "VRM");
+        log << "Avatar: " << path.filename().u8string() << std::endl;
+    }
+    bool choose(int index) {
+        if (index < 0 || !loadAvatar(models.files.at(index)))
+            return false;
+        showAvatar(index);
+        auto temp = data / (L"avatar-" + std::to_wstring(GetCurrentProcessId()) + L".tmp");
+        std::ofstream out(temp);
+        models.write(out, index);
+        out.close();
+        if (!out || !MoveFileExW(temp.c_str(), (data / "avatar.txt").c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(temp.c_str());
+            MessageBoxW(host.window, L"キャラを変更しましたが、次回の起動用に保存できませんでした。", title,
+                        MB_ICONWARNING);
+        }
+        return true;
+    }
+    void importAvatar(const fs::path& path) {
+        int before = models.count();
+        if (choose(models.add(path))) {
+            stage.help = stage.diagnostic = false;
+            stage.library.queued = false;
+            return;
+        }
+        if (models.count() > before)
+            models.files.pop_back();
+        MessageBoxW(host.window,
+                    L"モデルを読み込めませんでした。現在のキャラで続けます。\n"
+                    L"ローカルにある VRM 0.x / 1.0（256 MiB 以下）を選んでください。",
+                    title, MB_ICONWARNING);
+    }
+    void browseAvatar() {
+        std::vector<wchar_t> name(32768);
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof ofn;
+        ofn.hwndOwner = host.window;
+        ofn.lpstrFile = name.data();
+        ofn.nMaxFile = DWORD(name.size());
+        ofn.lpstrTitle = L"中央で踊るキャラを選択";
+        ofn.lpstrFilter = L"VRM モデル (*.vrm)\0*.vrm\0XYNA v1.0.0 (ZIP)\0*XYNA-avatar_v1.0.0.zip\0\0";
+        ofn.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
+                    OFN_HIDEREADONLY | OFN_DONTADDTORECENT;
+        if (GetOpenFileNameW(&ofn))
+            importAvatar(name.data());
+        else if (CommDlgExtendedError())
+            MessageBoxW(host.window, L"ファイル選択を開けません。VRM を画面にドロップしてください。", title,
+                        MB_ICONWARNING);
     }
     void saveLibrary() {
         auto temp = data / (L"music-" + std::to_wstring(GetCurrentProcessId()) + L".tmp");
@@ -371,11 +374,9 @@ struct App {
         int selected = -1;
         bool model = false;
         for (const auto& path : files) {
-            if (isXynaName(path) || !_wcsicmp(path.extension().c_str(), L".vrm")) {
+            if (AvatarLibrary::accepts(path)) {
                 model = true;
-                models.push_back(path);
-                if (!choose(int(models.size() - 1), true))
-                    models.pop_back();
+                importAvatar(path);
             } else {
                 int id = lib.add(path);
                 if (selected < 0)
@@ -387,7 +388,7 @@ struct App {
             lib.select(selected);
             saveLibrary();
         } else if (!model)
-            MessageBoxW(host.window, L"MP3、WAV、FLAC、OGG、M4A、AAC、WMA の音楽ファイルを選んでください。",
+            MessageBoxW(host.window, L"対応する音楽ファイルか VRM モデルを選んでください。",
                         title, MB_ICONINFORMATION);
     }
     void beginPlay() {
@@ -486,11 +487,20 @@ struct App {
                 stage.help = stage.diagnostic = false;
             return;
         }
+        if (key == 'M') {
+            lib.queued = false;
+            browseAvatar();
+            return;
+        }
         if (key == 'V') {
-            // A broken or removed optional file must not block the cycle.
-            for (size_t step = 1; step < models.size(); ++step)
-                if (choose(int((stage.model + step) % models.size())))
+            // Skip missing entries and equivalent ZIP / VRM copies of XYNA.
+            for (int step = 1; step < models.count(); ++step) {
+                int index = (stage.model + step) % models.count();
+                if (stage.xyna && isXynaName(models.files[index]))
+                    continue;
+                if (choose(index))
                     break;
+            }
         }
         if (stage.studio) {
             if (key == VK_RETURN)
@@ -544,6 +554,12 @@ struct App {
     void update() {
         auto& g = stage.game;
         if (stage.mode == Menu) {
+            if (host.click && !stage.help && !stage.studio && !stage.diagnostic) {
+                if (Stage::avatarButton(host.landscape).contains(*host.click))
+                    menu('M');
+                else if (Stage::avatarCycle(host.landscape).contains(*host.click))
+                    menu('V');
+            }
             if (!host.dropped.empty())
                 importFiles(host.dropped);
             importer.update(stage.library, log);
@@ -576,8 +592,8 @@ struct App {
                 continue;
             if (event.controller)
                 stage.pad = true;
-            else if (vertical || key == VK_RETURN || key == VK_LEFT || key == VK_RIGHT || key == 'V' ||
-                     key == VK_F2)
+            else if (vertical || key == VK_RETURN || key == VK_LEFT || key == VK_RIGHT ||
+                     key == 'V' || key == 'M' || key == VK_F2)
                 stage.pad = false;
             if (stage.mode == Menu) {
                 menu(key);
@@ -664,7 +680,7 @@ struct App {
                 nextPreview = before + std::chrono::milliseconds(33);
             }
             auto label = L"Orbit Pop｜" + xr.detail + (host.active() ? L"" : L"｜入力待ち") + L"｜" +
-                         models[stage.model].stem().wstring();
+                         models.files[stage.model].stem().wstring();
             if (stage.library.active)
                 label += L"｜" + stage.library.files[stage.library.index].stem().wstring();
             if (label != caption) {

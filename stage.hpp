@@ -8,6 +8,7 @@ struct Stage : Show {
     Game game;
     localmusic::Library library;
     std::array<TrackLabel, 10> names;
+    TrackLabel avatarName;
     TrackLabel& localTitle() { return names[library.index % 10]; }
     double tempo() const {
         if (library.active)
@@ -20,7 +21,7 @@ struct Stage : Show {
     bool pad = false, diagnostic = false, studio = false;
     Placement placement;
     bool paused = false, help = false, tracked = false;
-    int model = 0, offset = 0, customDefault = -1;
+    int model = 0, offset = 0;
     std::array<std::array<int, 10>, 3> records{};
     float lean = 0;
     Stage() {
@@ -28,13 +29,12 @@ struct Stage : Show {
         text.upload(file.data(), int(file.size()), true);
         topText.texture = eyeLetters.texture = text.texture;
     }
+    bool customModel() const { return model >= 3 && !xyna; }
     std::string modelName() const {
         static constexpr const char* names[]{"Melo", "Seren", "Lumi"};
         if (xyna)
             return "XYNA";
-        if (model == customDefault)
-            return "Custom";
-        return model < 3 ? names[model] : "VRM " + std::to_string(model - 2);
+        return customModel() ? "VRM" : names[model];
     }
     static std::string digits(int n, int count = 2) {
         auto str = std::to_string(n);
@@ -339,6 +339,41 @@ struct Stage : Show {
                        wide ? 2.8f : 2.05f, 0xffb6ed);
         }
     }
+    struct Picker {
+        vec2 center, size;
+        bool contains(vec2 p) const {
+            return all(lessThanEqual(abs(p - center), size * .5f));
+        }
+    };
+    static Picker avatarButton(bool landscape) {
+        return landscape ? Picker{{0, -52}, {45, 9}} : Picker{{2, -61.15f}, {22, 4.25f}};
+    }
+    static Picker avatarCycle(bool landscape) {
+        return landscape ? Picker{{1, -41.7f}, {45, 7}} : Picker{{-20.5f, -61.15f}, {22, 4.25f}};
+    }
+    void avatarControls() {
+        const auto button = avatarButton(wide);
+        const vec3 c(button.center, 0);
+        const auto size = button.size;
+        float unit = size.y;
+        front.pill(c, size.x, size.y, rgba(ice), unit * .46f);
+        front.pill(c, size.x - .1f * unit, .9f * unit, rgba(0x252453), unit * .42f);
+        vec3 key = c - X * (size.x * .5f - unit * .65f);
+        front.pill(key, unit * .8f, unit * .66f, rgba(ice), unit * .18f);
+        text.label("M", key.x, key.y, unit * .41f, night);
+        text.jp(U"VRMを選択", c.x + unit * .4f, c.y, unit * .405f, snow);
+
+        vec2 name = avatarCycle(wide).center;
+        float h = wide ? 3.55f : 2.25f, span = wide ? 20.f : 9.7f;
+        text.label(pad ? "Y" : "V", name.x - span, name.y, h, ice);
+        if (customModel())
+            avatarName.label(name.x, name.y, h, wide ? 32 : 15.f, snow);
+        else if (xyna && wide)
+            text.label("XYNA  /  REMmaple", name.x, name.y, 2.55f, snow);
+        else
+            text.label(modelName(), name.x, name.y, h, snow);
+        text.label(">", name.x + span, name.y, h, ice);
+    }
     void menuCard() {
         auto& song = songs[game.id];
         float x = wide ? -78 : 0, y = wide ? 31.5f : 55.6f;
@@ -407,10 +442,12 @@ struct Stage : Show {
         std::string action = pad ? "A   " : "ENTER   ";
         action += library.failed ? "RETRY" : library.queued ? "WAIT" : "PLAY";
         text.label(action, x, by, wide ? 4.25f : 2.49f, night);
-        float keysY = wide ? -48 : -61.f;
-        text.label(std::string(pad ? "Y" : "V") + "   " + modelName(), x - (wide ? 14 : 11), keysY,
-                   wide ? 3.6 : 2.35, snow);
-        text.label(pad ? "X   HELP" : "F2   HELP", x + (wide ? 14 : 11), keysY, wide ? 3.6 : 2.35, snow);
+        avatarControls();
+        if (wide) {
+            text.label(pad ? "X   HELP" : "F2   HELP", x - 14, -48, 3.35f, snow);
+            text.label("F9   STUDIO", x + 14, -48, 3.35f, snow);
+        } else
+            text.label(pad ? "X  HELP" : "F2  HELP", 23, -61.15f, 2.25f, snow);
     }
     void resultCard() {
         float x = wide ? 76 : 0, y = wide ? 8 : -41.8f;
@@ -465,11 +502,15 @@ struct Stage : Show {
         text.jp(U"左右キーでタイミング調整", 0, -31.5f, 2.46f, snow);
         text.label("<   " + std::to_string(offset) + " ms   >", 0, -37, 3.64f, ice);
         text.jp(U"音が遅い場合は値を増やす", 0, -43, 2.1f, lilac);
-        text.jp(U"直近１６回の正答率でダンスが進化", 0, -49.f, 2.46f, lemon);
-        text.jp(pad ? U"A  戻る" : U"Enter  戻る", 0, -55, 2.8f, snow);
+        text.jp(U"直近１６回の正答率でダンスが進化", 0, -48.f, 2.34f, lemon);
+        text.jp(pad ? U"M  VRMを選択    Y  切替" : U"M  VRMを選択    V  切替", 0, -52.7f, 2.34f, ice);
+        text.jp(pad ? U"A  戻る" : U"Enter  戻る", 0, -57.5f, 2.65f, snow);
     }
     void studioCard() {
-        title(modelName() + "   /   STUDIO", 0, 58, 3.85f, ice, snow);
+        if (customModel())
+            avatarName.label(0, 58, 3.85f, 52, snow);
+        else
+            title(modelName() + "   /   STUDIO", 0, 58, 3.85f, ice, snow);
         text.jp(U"頭を左右に動かしてみよう", 0, 51, 2.3f, lilac);
         panel(0, -42, 59, 21);
         text.jp(U"飛び出し", -14, -36, 2.55f, snow);
@@ -505,9 +546,10 @@ struct Stage : Show {
             else
                 topText.jp(U"接続設定を確認", 0, -48, 2.2, white);
         } else {
-            overlay.pill({0, -65, 0}, 64, 3.9f, rgba(night, .94));
+            float y = wide ? -65.f : -65.55f;
+            overlay.pill({0, y, 0}, 64, 3.9f, rgba(night, .94));
             auto connection = live ? status + "  " + binding : status;
-            topText.label("PC 2D  /  " + connection + "  /  F1 XR   F9 3D", 0, -65, 1.9, white);
+            topText.label("PC 2D  /  " + connection + "  /  F1 XR   F9 3D", 0, y, 1.9, white);
         }
     }
     void make(Avatar& dancer, float time) {
@@ -532,6 +574,7 @@ struct Stage : Show {
         for (auto batch : {&back, &lights, &deck, &front, &text, &overlay, &topText, &glow, &road, &accents,
                            &targets, &bars})
             batch->vertices.clear();
+        avatarName.clear();
         if (library.active)
             for (auto& name : names)
                 name.clear();
@@ -569,9 +612,8 @@ struct Stage : Show {
                 flourish(headAge * 1.5f, 1.f - smoothstep(.4f, 1.6f, headAge));
         } else
             flourish(beat * .47f, .86f);
-        if (xyna && (studio || mode == Menu))
-            text.label("XYNA   /   REMmaple", 0, studio ? -26.5f : (wide ? -38.f : 44.5f), wide ? 2.7f : 1.9f,
-                       snow);
+        if (xyna && (studio || (mode == Menu && !wide)))
+            text.label("XYNA   /   REMmaple", 0, studio ? -26.5f : 44.5f, wide ? 2.7f : 1.9f, snow);
         if (studio)
             studioCard();
         else if (mode == Menu)
@@ -618,6 +660,8 @@ struct Stage : Show {
         renderer.draw(front);
         add(glow);
         renderer.draw(text);
+        if (customModel())
+            avatarName.draw(renderer);
         if (library.active)
             for (auto& name : names)
                 name.draw(renderer);

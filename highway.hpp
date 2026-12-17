@@ -4,13 +4,25 @@
 struct Highway : Concert {
     const Color lanes[4] = {0x65eaff, 0xa1adff, 0xf993ff, 0x7affda};
     vec3 point(float lane, float t) const {
-        return {(lane - 1.5f) * Flight::spread(t, wide), Flight::y(t, wide), Flight::z(t)};
+        return {(lane - 1.5f) * Flight::spread(t, wide), Flight::y(t, wide), Flight::z(t, wide)};
+    }
+    // Reserve space for both eyes (up to 64 mm off centre at 350 mm)
+    // and the same 25-degree lower boundary used by the vertex shader.
+    vec2 room(vec3 p) const {
+        float z = std::max(0.f, p.z);
+        return {half() - std::abs(p.x) - (half() + 64) * z / 350.f, p.y + 68.04f - z / .46631f};
+    }
+    void halo(Batch& batch, vec3 p, float w, float h, Color c, float opacity) {
+        auto space = room(p);
+        if (space.x > 0 && space.y > 0)
+            batch.halo(p, std::min(w, space.x), std::min(h, space.y), c, opacity);
     }
     void track() {
         auto left = [&](float t) { return point(-.5f, t); };
         auto right = [&](float t) { return point(3.5f, t); };
         // Past the timing line the deck rolls away below the keyboard.
-        auto end = [&](float lane) { return vec3(point(lane, 1).x * 1.28f, -76, -5.f); };
+        float bottom = 1 + 28.f / (Flight::y(0, wide) - Flight::keyboardY);
+        auto end = [&](float lane) { return point(lane, bottom); };
         road.fade(left(0), right(0), right(1), left(1), rgba(0x100f26, .82f), rgba(0x23184a, .92f));
         road.fade(left(1), right(1), end(3.5f), end(-.5f), rgba(0x21173f), rgba(0x37306a, .2f));
         for (int i = 0; i <= 12; i++) {
@@ -29,7 +41,7 @@ struct Highway : Concert {
         for (int i = 0; i < 4; i++) {
             vec3 a = point(i - .5f, 1 - dh), b = point(i + .5f, 1 - dh);
             vec3 c = point(i + .5f, 1 + dh), d = point(i - .5f, 1 + dh);
-            c.z = d.z = 4.12f;
+            a.z = b.z = c.z = d.z = Flight::keyboardZ;
             road.quad(a, b, c, d, rgba(0x120f31, .95f));
             road.line(a, b, .62f, rgba(0xcc75ff));
             road.line(c, d, .44f, rgba(0x8e68ff));
@@ -37,7 +49,7 @@ struct Highway : Concert {
             if (i == 3)
                 road.line(b, c, .43f, rgba(0xff96ff));
             auto p = point(i, 1);
-            accents.halo(p, Flight::spread(1, wide) * 1.22f, 7.5f, 0xb535ff, .31f);
+            halo(accents, p, Flight::spread(1, wide) * 1.22f, 7.5f, 0xb535ff, .31f);
         }
     }
 
@@ -48,21 +60,33 @@ struct Highway : Concert {
         float t = float(game.seconds(beat - h.beat));
         bool active = t < .16f || held;
         auto hue = held ? lemon : (active && h.grade == 3 ? pink : lanes[lane]);
-        // The label sits just in front of the judging line, remaining visible
-        // while the head of a long note is parked on the receptor.
-        auto q = p - Y * (wide ? 9.6f : 8.2f);
-        q.z = 1.9f;
+        // Tilt each cap, including the legend, around its own centre. This
+        // keeps its bottom edge inside the 25-degree clipping plane.
+        vec3 q(p.x, Flight::capY(wide), Flight::capZ);
+        auto tilt = [&](Batch& batch, size_t first, float centerY) {
+            for (size_t i = first; i < batch.vertices.size(); ++i) {
+                auto& v = batch.vertices[i].p;
+                v.z += (v.y - centerY) * Flight::capTilt;
+            }
+        };
         float width = wide ? 13.6f : 9.f;
-        front.pill(q - Y * .64f, width, wide ? 8.7f : 6.1f, rgba(hue, .85f), 1.3f);
-        if (active)
+        size_t base = front.vertices.size();
+        front.pill(q - Y * .64f - Z * .70f, width, wide ? 8.7f : 6.1f, rgba(hue, .85f), 1.3f);
+        tilt(front, base, q.y - .64f);
+        if (active) {
             q.y -= .52f;
+            q.z -= Flight::pressDepth;
+        }
+        size_t face = front.vertices.size(), legend = text.vertices.size();
         front.pill(q, width, wide ? 8.7f : 6.1f, rgba(active ? hue : 0x242345), 1.3f);
         front.pill(q, width - .43f, wide ? 8.22f : 5.68f, rgba(active ? white : 0x242345), 1.15f);
         front.pill(q + Y * (wide ? 3.5f : 2.54f), width - .9f, .21f, rgba(hue));
         text.label(std::string(1, letter), q.x, q.y, wide ? 4.8f : 3.8f, active ? night : snow, q.z);
+        tilt(front, face, q.y);
+        tilt(text, legend, q.y);
         if (active) {
-            glow.halo(q, width * 1.5f, 9, hue, .42f);
-            glow.halo(p, Flight::spread(1, wide), 8, hue, .29f);
+            halo(glow, q, width * 1.5f, 9, hue, .42f);
+            halo(glow, p, Flight::spread(1, wide), 8, hue, .29f);
         }
         // The timing markers are at the exact depth of the note head.
         float gap = wide ? 4.f : 2.1f;
@@ -75,7 +99,7 @@ struct Highway : Concert {
 
     void ribbon(const Note& n) {
         float a = clamp(Flight::fraction(beat, n.end()), 0.f, 1.f);
-        float b = clamp(Flight::fraction(beat, n.beat), 0.f, 1.f);
+        float b = n.holding ? 1.f : clamp(Flight::fraction(beat, n.beat), 0.f, 1.f);
         if (b <= a)
             return;
         auto p = [&](float s, float t) { return point(n.lane + s * .483f, t); };
@@ -92,11 +116,13 @@ struct Highway : Concert {
         }
         if (n.holding) {
             auto pos = point(n.lane, 1.f);
-            glow.halo(pos, Flight::spread(1, wide) * .84f, 14, lemon, .45f);
+            halo(glow, pos, Flight::spread(1, wide) * .84f, 14, lemon, .45f);
             for (int i = 0; i < 14; i++) {
                 float t = fract(beat * .59f + .618f * i);
                 vec3 q = pos + vec3((wide ? 16.f : 6.f) * cosf(i * 5.21f) * (.64f + t), t * 19, 6 * t);
-                sparkle(glow, q, .5f + 1.25f * (1 - t), lemon, 1 - t);
+                float r = std::min(.5f + 1.25f * (1 - t), room(q).x);
+                if (r > 0)
+                    sparkle(glow, q, r, lemon, 1 - t);
             }
         }
     }
@@ -111,9 +137,8 @@ struct Highway : Concert {
         // Match the trapezoid to the lane edges. The face is flat in Z so
         // the full centreline reaches the matching key at exactly t = 1.
         auto at = [&](float x, float y) {
-            float slope = (wide ? 26.5f : 9.f) / (Flight::y(0, wide) - Flight::keyboardY);
-            float shiftX = -slope * h * y * (lane - 1.5f + x * .475f);
-            return center + vec3(x * halfW + shiftX, h * y, 0);
+            float row = t - h * y / (Flight::y(0, wide) - Flight::keyboardY);
+            return vec3((lane - 1.5f + x * .475f) * Flight::spread(row, wide), center.y + h * y, center.z);
         };
         auto fill = [&](float w, float bottom, float top, vec4 c, vec4 d) {
             bars.fade(at(-w, bottom), at(w, bottom), at(w, top), at(-w, top), c, d);
@@ -130,7 +155,7 @@ struct Highway : Concert {
         if (hold && !tail)
             for (float k : {-.12f, 0.f, .12f})
                 diamond(bars, at(k, 0), halfW * .047f, h * .45f, 1, rgba(0xe69a00));
-        accents.halo(center, width * 1.2f, h * 3.4f, hold ? 0xffad1d : 0x6764ff, hold ? .57f : .36f);
+        halo(accents, center, width * 1.2f, h * 3.4f, hold ? 0xffad1d : 0x6764ff, hold ? .57f : .36f);
     }
     void fireworks(const Game& g) {
         float f = float(g.beat - g.fever);
@@ -168,16 +193,20 @@ struct Highway : Concert {
                         : hit.grade == 1 ? mint
                                          : iris;
             float mult = hit.grade == 0 ? 1 : .7f;
-            glow.halo(p, w * 1.15f, 17, hue, .55f * energy * mult);
-            glow.halo(p, w * .51f, 5, white, .67f * energy);
-            glow.halo(p, w * 1.41f, 1.19f, hue, .7f * energy);
+            halo(glow, p, w * 1.15f, 17, hue, .55f * energy * mult);
+            halo(glow, p, w * .51f, 5, white, .67f * energy);
+            halo(glow, p, w * 1.41f, 1.19f, hue, .7f * energy);
             if (hit.grade == 3)
                 continue;
-            glow.fade(p - X * w * .48f, p + X * w * .48f, p + vec3(w * .76f, 34, 9),
-                      p + vec3(-w * .76f, 34, 9), rgba(hue, .67f * energy * mult), rgba(hue, 0));
+            auto top = p + vec3(0, 34, 9);
+            float beam = std::min(w * .76f, room(top).x);
+            glow.fade(p - X * w * .48f, p + X * w * .48f, top + X * beam, top - X * beam,
+                      rgba(hue, .67f * energy * mult), rgba(hue, 0));
             for (int k = 0; k < 3; k++) {
                 float r = (4 + 14 * t + k * 2.7f) * size;
-                diamond(glow, p + vec3(0, 1 + 5 * t, 2 + 6 * t), r, r * .55f, .045f,
+                auto center = p + vec3(0, 1 + 8 * t, 1 + 3 * t);
+                auto space = room(center);
+                diamond(glow, center, std::min(r, space.x), std::min(r * .55f, space.y), .045f,
                         rgba(hue, energy * .87f));
             }
             for (int k = 0; k < (hit.grade == 0 ? 22 : 13); k++) {
@@ -185,11 +214,16 @@ struct Highway : Concert {
                 float d = (6 + t * (14 + (k * 7) % 28)) * size;
                 vec3 q = p + vec3(cosf(a) * d, sinf(a) * d * 1.26f - 11 * t * t, (3 + float(k % 13)) * t);
                 auto col = k % 3 == 1 ? snow : hue;
+                auto space = room(q);
+                float visible = clamp(std::min(space.x, space.y) / 3.f, 0.f, 1.f);
+                if (visible <= 0)
+                    continue;
+                float fade = energy * visible, scale = size * visible;
                 if (k % 3 == 0)
-                    sparkle(glow, q, (2.4f - 1.5f * t) * size, col, energy);
+                    sparkle(glow, q, (2.4f - 1.5f * t) * scale, col, fade);
                 else
-                    diamond(glow, q, (.7f + .5f * sinf(k * 9)) * size, 1.3f * size, .96f, rgba(col, energy));
-                glow.halo(q, 3, 3, col, .73f * energy);
+                    diamond(glow, q, (.7f + .5f * sinf(k * 9)) * scale, 1.3f * scale, .96f, rgba(col, fade));
+                halo(glow, q, 3, 3, col, .73f * fade);
             }
         }
     }
@@ -216,7 +250,8 @@ struct Highway : Concert {
                 if (tail >= 0)
                     bar(n.lane, tail, true, false, true);
             }
-            bar(n.lane, n.holding ? 1 : t, n.duration > 0, chord);
+            float head = n.holding ? 1.f : n.duration > 0 ? std::min(t, 1.f) : t;
+            bar(n.lane, head, n.duration > 0, chord);
         }
         fireworks(game);
     }

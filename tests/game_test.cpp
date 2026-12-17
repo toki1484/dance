@@ -14,6 +14,17 @@ int main() {
         assert(Flight::y(arrival) == Flight::keyboardY);
         assert(Flight::y(arrival, true) == Flight::keyboardY);
         assert(std::abs(Flight::x(i, arrival, true)) > std::abs(Flight::x(i, arrival)));
+        for (bool wide : {false, true}) {
+            assert(Flight::z(arrival, wide) == Flight::keyboardZ);
+            assert(Flight::capZ > 0 && Flight::capZ < Flight::keyboardZ);
+            assert(Flight::capY(wide) < Flight::keyboardY);
+            // The fastest imported tempo has the greatest travel during
+            // the late judgement window. The old flight duration is fixed.
+            assert(Flight::flightBeats == 4.75f);
+            float late = Flight::fraction(8 + .130 * 185 / 60, 8);
+            assert(Flight::y(late, wide) < Flight::keyboardY && Flight::z(late, wide) < Flight::keyboardZ);
+            assert(Flight::z(late, wide) < (Flight::y(late, wide) + 68.04f) * .46631f);
+        }
     }
     for (int size = 0; size < 3; ++size) {
         for (int depth = 0; depth < 3; ++depth) {

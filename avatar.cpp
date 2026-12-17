@@ -214,33 +214,57 @@ void Avatar::parse(std::filesystem::path path) {
     };
     std::map<unsigned, std::vector<Bind>> bindings;
     const auto& vrm = ext.at(legacy ? "VRM" : "VRMC_vrm");
+    std::array<bool, Count> bound{};
+    // VRM 0.x binds a mesh and uses percentages. VRM 1.0 binds an individual
+    // node and uses fractions. Resolve either to the same deformation channels.
+    auto bindPreset = [&](const J& e, Expression channel) {
+        const char* key = legacy ? "binds" : "morphTargetBinds";
+        const char* owner = legacy ? "mesh" : "node";
+        const size_t limit = legacy ? doc.at("meshes").size() : nodes.size();
+        const float full = legacy ? 100.f : 1.f;
+        if (bound[channel] || !e.contains(key))
+            return;
+        const auto& binds = e.at(key);
+        if (!binds.is_array() || binds.size() > 256)
+            return;
+        binary[channel] = e.contains("isBinary") && e.at("isBinary") == true;
+        for (const auto& b : binds) {
+            if (!b.contains(owner) || !b.at(owner).is_number_unsigned() || b.at(owner) >= limit ||
+                !b.contains("index") || !b.at("index").is_number_unsigned() || b.at("index") >= 65536 ||
+                !b.contains("weight") || !b.at("weight").is_number() || b.at("weight") <= 0 ||
+                b.at("weight") > full)
+                continue;
+            bound[channel] = true;
+            bindings[b.at(owner).get<unsigned>()].push_back(
+                {channel, b.at("index").get<unsigned>(), b.at("weight").get<float>() / full});
+        }
+    };
     if (!legacy && vrm.contains("expressions") && vrm.at("expressions").contains("preset")) {
         const auto& presets = vrm.at("expressions").at("preset");
         auto preset = [&](const char* name, Expression channel) {
-            if (!presets.contains(name))
-                return;
-            const auto& e = presets.at(name);
-            if (!e.contains("morphTargetBinds"))
-                return;
-            const auto& binds = e.at("morphTargetBinds");
-            if (!binds.is_array() || binds.size() > 256)
-                return;
-            binary[channel] = e.contains("isBinary") && e.at("isBinary") == true;
-            for (const auto& b : binds) {
-                if (!b.contains("node") || !b.at("node").is_number_unsigned() ||
-                    b.at("node") >= nodes.size() || !b.contains("index") ||
-                    !b.at("index").is_number_unsigned() || b.at("index") >= 65536 || !b.contains("weight") ||
-                    !b.at("weight").is_number() || b.at("weight") <= 0 || b.at("weight") > 1)
-                    continue;
-                bindings[b.at("node").get<unsigned>()].push_back(
-                    {channel, b.at("index").get<unsigned>(), b.at("weight").get<float>()});
-            }
+            if (presets.contains(name))
+                bindPreset(presets.at(name), channel);
         };
         preset("blink", Blink);
         preset("blinkLeft", Left);
         preset("blinkRight", Right);
         preset("happy", Happy);
         preset("aa", Vowel);
+    } else if (legacy && vrm.contains("blendShapeMaster")) {
+        const auto& master = vrm.at("blendShapeMaster");
+        auto groups = master.find("blendShapeGroups");
+        if (groups != master.end() && groups->is_array() && groups->size() <= 1024) {
+            static const std::map<std::string, Expression> channels{
+                {"blink", Blink}, {"blink_l", Left}, {"blink_r", Right}, {"joy", Happy}, {"a", Vowel}};
+            for (const auto& group : *groups) {
+                auto key = group.find("presetName");
+                if (key == group.end() || !key->is_string())
+                    continue;
+                auto it = channels.find(key->get_ref<const std::string&>());
+                if (it != channels.end())
+                    bindPreset(group, it->second);
+            }
+        }
     }
     // Some VRM exporters leave all presets empty but retain artist-assigned
     // blendshape names, optionally prefixed by the name of a deformer.
@@ -251,8 +275,9 @@ void Avatar::parse(std::filesystem::path path) {
         auto& n = list.at(i);
         if (!n.contains("mesh"))
             continue;
-        const auto& mesh = doc.at("meshes").at(n.at("mesh").get<int>());
-        auto& binds = bindings[unsigned(i)];
+        const auto meshIndex = unsigned(natural(n.at("mesh")));
+        const auto& mesh = doc.at("meshes").at(meshIndex);
+        auto& binds = bindings[legacy ? meshIndex : unsigned(i)];
         if (named && mesh.contains("extras") && mesh.at("extras").contains("targetNames")) {
             const auto& names = mesh.at("extras").at("targetNames");
             if (names.is_array() && names.size() <= 1024) {

@@ -122,15 +122,25 @@ struct Placement {
 };
 struct Flight {
     static constexpr float flightBeats = 4.75f;
-    static constexpr float keyboardY = -48.f, keyboardZ = 4.2f;
+    // Panel millimetres. The timing plate and the arriving head share one
+    // plane. The lower key faces tilt back towards the foot of the display.
+    static constexpr float keyboardY = -48.f, keyboardZ = 6.4f;
+    static constexpr float capZ = 3.6f, capTilt = .24f, pressDepth = .35f;
     static float fraction(double now, double beat) { return 1.f - float(beat - now) / flightBeats; }
-    static float spread(float t, bool wide = false) { return wide ? 13.5f + 26.5f * t : 6.f + 9.f * t; }
-    static float x(int lane, float t, bool wide = false) { return (lane - 1.5f) * spread(t, wide); }
-    static float y(float t, bool wide = false) {
-        const float origin = wide ? 14.5f : -13.5f;
-        return origin + (keyboardY - origin) * t;
+    static float capY(bool wide) { return keyboardY - (wide ? 9.6f : 8.2f); }
+    static float drop(float t, bool wide) { return (t - 1) * ((wide ? 14.5f : -13.5f) - keyboardY); }
+    static float spread(float t, bool wide = false) {
+        if (t > 1)
+            return (wide ? 40.f : 15.f) * (1 + .01f * drop(t, wide));
+        return wide ? 13.5f + 26.5f * t : 6.f + 9.f * t;
     }
-    static float z(float t) { return -44.f + (keyboardZ + 44.f) * t; }
+    static float x(int lane, float t, bool wide = false) { return (lane - 1.5f) * spread(t, wide); }
+    static float y(float t, bool wide = false) { return keyboardY - drop(t, wide); }
+    static float z(float t, bool wide = false) {
+        // A late note follows the deck back under the keys, never farther
+        // out into the limited space at the lower edge of the panel.
+        return t <= 1 ? keyboardZ + (t - 1) * (keyboardZ + 44.f) : keyboardZ - .64f * drop(t, wide);
+    }
 };
 struct Game {
     LiveMeter live;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(OrbitPop VERSION 1.5.1 LANGUAGES CXX)
+project(OrbitPop VERSION 1.5.2 LANGUAGES CXX)
 
 include(CTest)
 option(MN1_BUILD_SAMPLE "Bundle the MN1 diagnostic beside the game" ON)
@@ -117,6 +117,11 @@ if(ORBIT_EGL_TEST AND BUILD_TESTING)
   orbit_test(avatar_source_test tests/avatar_source_test.cpp)
   target_sources(avatar_source_test PRIVATE image.cpp "${vendor}/glad/src/gl.c")
   target_include_directories(avatar_source_test PRIVATE third_party "${vendor}" "${vendor}/glad/include")
+  orbit_test(avatar_library_test tests/avatar_library_test.cpp)
+  target_include_directories(avatar_library_test PRIVATE third_party "${vendor}" "${vendor}/glad/include")
+  orbit_test(legacy_avatar_test tests/legacy_avatar_test.cpp)
+  target_sources(legacy_avatar_test PRIVATE avatar.cpp image.cpp "${vendor}/glad/src/gl.c")
+  target_include_directories(legacy_avatar_test PRIVATE third_party "${vendor}" "${vendor}/glad/include")
   add_executable(orbit_preview tools/preview.cpp avatar.cpp image.cpp "${vendor}/glad/src/gl.c")
   target_compile_features(orbit_preview PRIVATE cxx_std_17)
   target_include_directories(orbit_preview PRIVATE

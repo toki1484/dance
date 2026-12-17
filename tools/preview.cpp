@@ -109,8 +109,7 @@ void gameplayStereo(mn1::Target& target, GLuint array, Stage& stage, Avatar& dan
         check(head > .6f && legs < -.15f, "Dancer does not straddle the panel in the eye images");
     }
     constexpr int lane = 1;
-    auto measure = [&](const char* label, const Pixels& a, const Pixels& b, float t, vec2 radius) {
-        vec3 point(Flight::x(lane, t), Flight::y(t), Flight::z(t));
+    auto measure = [&](const char* label, const Pixels& a, const Pixels& b, vec3 point, vec2 radius) {
         float observed[2], expected[2];
         for (int i = 0; i < 2; i++) {
             // Intersect viewer-to-object ray with the glass independently of GL.
@@ -133,23 +132,68 @@ void gameplayStereo(mn1::Target& target, GLuint array, Stage& stage, Avatar& dan
         g.tick(4 - (1 - t) * Flight::flightBeats, 0);
         stage.make(dancer, 0);
         auto scene = capture(dancer);
-        g.notes[0].done = true;
-        stage.make(dancer, 0);
+        // Keep the bloom identical so only the solid note contributes.
+        stage.bars.vertices.clear();
         auto noNote = capture(dancer);
-        flight[i] = measure(i ? "Note on key" : "Incoming note", scene, noNote, t, {7, 1});
+        vec3 p(Flight::x(lane, t), Flight::y(t), Flight::z(t));
+        flight[i] = measure(i ? "Note on key" : "Incoming note", scene, noNote, p, {7, 1});
         if (i) {
             // Remove the receptor diamonds but keep the identical highway and controls.
             stage.targets.vertices.clear();
             auto bare = capture(dancer);
-            float key = measure("Key", noNote, bare, 1, {4.2f, 2});
+            float key = measure("Timing marker", noNote, bare, p, {4.2f, 2});
             check(std::abs(key - flight[1]) < .2f, "Note and key do not meet at the same depth");
+            // Check both the physical cap and ink, independently of the diamonds.
+            stage.text.vertices.clear();
+            auto noLegend = capture(dancer);
+            // The dark key face and the deck have similar colors. Invert
+            // the cap's albedo to recover its silhouette in both eyes.
+            for (auto& v : stage.front.vertices)
+                v.color = vec4(1.f - vec3(v.color), v.color.a);
+            auto inverted = capture(dancer);
+            vec3 q(p.x, Flight::capY(false), Flight::capZ);
+            float cap = measure("Keycap", noLegend, inverted, q, {5.5f, 4.2f});
+            float label = measure("Legend", bare, noLegend, q, {3, 3});
+            check(cap > 0 && key > cap && std::abs(cap - label) < .2f, "Key label depth mismatch");
         }
     }
     check(flight[0] < 0 && flight[1] > 0, "Note did not travel through the panel");
     g.start(0);
 }
 
+// Sweep the outer lanes at the fastest supported tempo. Exercise held
+// heads, the end of the late window and the full lifetime of a hit.
+void highwayBounds() {
+    for (bool wide : {false, true})
+        for (int lane : {0, 3})
+            for (int ms = -130; ms < 560; ms += 10) {
+                Highway h;
+                h.wide = wide;
+                Game g;
+                g.localBpm = 185;
+                g.beat = 4 + std::max(ms, 0) * .001 * g.tempo() / 60;
+                h.beat = float(g.beat);
+                if (ms < 0)
+                    g.notes = {{4 + ms * .001 * g.tempo() / 60, lane}};
+                else {
+                    g.notes = {{4, lane, false, 2, true, 0}};
+                    g.hits[lane] = {4, 0};
+                }
+                h.highway(g, lane == 3);
+                for (const auto* b : {&h.road, &h.targets, &h.bars, &h.front, &h.text, &h.glow, &h.accents})
+                    for (const auto& v : b->vertices) {
+                        auto p = v.p;
+                        if (p.z <= 0)
+                            continue;
+                        float x = (350 * std::abs(p.x) + 64 * p.z) / (350 - p.z);
+                        check(x <= h.half() + .001f, "Highway crosses stereo side window");
+                        check(p.z <= (p.y + 68.04f) * .46631f + .001f, "Highway clipped by stand");
+                    }
+            }
+}
+
 void stereoTest(Stage& stage, Avatar& dancer) {
+    highwayBounds();
     mn1::Target target;
     GLuint array;
     glGenTextures(1, &array);

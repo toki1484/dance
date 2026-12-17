@@ -185,7 +185,7 @@ class TrackLabel {
     TrackLabel(TrackLabel&&) noexcept = default;
     TrackLabel& operator=(TrackLabel&&) noexcept = default;
 
-    void set(const std::filesystem::path& file, GLuint atlas = 0) {
+    void set(const std::filesystem::path& file, GLuint atlas = 0, const char* fallback = "Local Track") {
         auto stem = file.stem();
         if (stem == title && batch.texture) {
 #ifdef _WIN32
@@ -223,7 +223,7 @@ class TrackLabel {
         if (!ascii.empty() && ascii.back() == ' ')
             ascii.pop_back();
         if (ascii.empty())
-            ascii = "Local Track";
+            ascii = fallback;
         for (unsigned char c : ascii)
             letters.push_back({(advances[c] + 1) / 36.f, c});
     }
