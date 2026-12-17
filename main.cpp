@@ -1,8 +1,11 @@
 #include "host.hpp"
+#include "runtime.hpp"
 #include "player.hpp"
 #include "stage.hpp"
 #include <mn1/session.hpp>
 #include <mn1/target.hpp>
+#include "third_party/MN1Kit/runtime/include/display.hpp"
+#include <optional>
 #include <memory>
 #include <chrono>
 #include <cwchar>
@@ -16,28 +19,188 @@ namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 static const wchar_t* title = L"Orbit Pop";
 
+// Compare the positions from the actual per-eye transforms against the
+// rendered rings, in panel mm. Positive left-minus-right means in front.
+struct ProjectionCheck {
+    static constexpr int depths[3] = {6, 0, -6};
+    struct Sample {
+        float projected = 0;
+        std::optional<float> measured;
+    };
+    Sample marks[2][3]{};
+    int width[2]{}, height[2]{};
+
+    void sample(const mn1::Eye& eye, const glm::mat4& panel, bool readRings) {
+        const int index = eye.index, w = eye.width, h = eye.height;
+        width[index] = w;
+        height[index] = h;
+        // A signed OpenXR FOV can reverse GL storage. Express both logged
+        // values in physical panel X without changing either rendered eye.
+        const float signX = panel[0][0] < 0 ? -1.f : 1.f;
+        // Read the attached layer before Target detaches it. Only the first
+        // diagnostic frame needs a readback. Never read a released XR image.
+        if (readRings) {
+            for (GLenum name : {GL_PIXEL_PACK_BUFFER_BINDING, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_PIXELS,
+                                GL_PACK_SKIP_ROWS, GL_PACK_ALIGNMENT}) {
+                GLint value = 0;
+                glGetIntegerv(name, &value);
+                if (name == GL_PACK_ALIGNMENT ? value > 4 : value != 0)
+                    readRings = false;
+            }
+        }
+        const int radius = h / 68, rows = radius * 2 + 1;
+        std::vector<unsigned char> pixels(readRings ? w * rows * 4 : 0);
+        for (int i = 0; i < 3; ++i) {
+            auto& m = marks[index][i];
+            glm::vec4 p = panel * glm::vec4(0, (1 - i) * 23, depths[i], 1);
+            m.projected = signX * 34.02f * p.x / p.w;
+            if (!readRings)
+                continue;
+            int y = int((.5f + .5f * p.y / p.w) * h);
+            if (y < radius || y + radius >= h)
+                continue;
+            std::fill(pixels.begin(), pixels.end(), 0);
+            glReadPixels(0, y - radius, w, rows, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            // Average over a 4 mm band to reduce pixel quantization. Only
+            // outer edges count; the label inside the ring isn't symmetric.
+            float sum = 0;
+            int count = 0;
+            for (int row = 0; row < rows; ++row) {
+                int first = w, last = -1;
+                for (int x = w / 4; x < 3 * w / 4; ++x) {
+                    auto c = pixels.data() + (row * w + x) * 4;
+                    if (std::max({c[0], c[1], c[2]}) > 160) {
+                        first = std::min(first, x);
+                        last = x;
+                    }
+                }
+                float diameter = (last + 1 - first) * 68.04f / w;
+                if (diameter > 14.f && diameter < 18.f) {
+                    sum += (first + last + 1 - w) * 34.02f / w;
+                    ++count;
+                }
+            }
+            if (count > rows / 2)
+                m.measured = signX * sum / count;
+        }
+    }
+
+    // A pass here describes the pair of render targets only. The optics
+    // and the runtime's final scan-out cannot be verified by this app.
+    const char* layerStatus() const {
+        for (int i = 0; i < 3; ++i) {
+            auto& l = marks[0][i];
+            auto& r = marks[1][i];
+            if (!l.measured || !r.measured)
+                return "PIXELS  N/A";
+            float delta = *l.measured - *r.measured;
+            if (!std::isfinite(delta) || std::abs(delta - (l.projected - r.projected)) > .24f ||
+                (i == 0 && delta <= .1f) || (i == 1 && std::abs(delta) > .15f) || (i == 2 && delta >= -.1f))
+                return "CHECK L/R";
+        }
+        return "L/R  OK";
+    }
+    void report(std::ostream& log, bool tracked, bool readRings) const {
+        log << "MN1 submitted: layer 0 L " << width[0] << 'x' << height[0] << ", layer 1 R " << width[1]
+            << 'x' << height[1] << ", position tracking=" << tracked << '\n';
+        for (int i = 0; i < 3; ++i) {
+            auto& l = marks[0][i];
+            auto& r = marks[1][i];
+            log << "  z=" << depths[i] << " mm, projected x (L,R,L-R) mm: " << l.projected << ", "
+                << r.projected << ", " << l.projected - r.projected;
+            if (readRings) {
+                if (l.measured && r.measured)
+                    log << "; F1 readback x (L,R,L-R) mm: " << *l.measured << ", " << *r.measured << ", "
+                        << *l.measured - *r.measured;
+                else
+                    log << "; F1 ring readback unavailable";
+            }
+            log << '\n';
+        }
+        log.flush();
+    }
+};
+
 class Stereo {
     std::ostream& log;
     mn1::Target target;
     std::unique_ptr<mn1::Session> session;
+    bool loggedPair = false, loggedTracking = false, loggedRings = false;
+    Launch options;
+    bool configured = false;
+    bool d3d = false;
+    Clock::time_point opened{};
+    void status(const char* code, const wchar_t* message) {
+        if (badge != code)
+            log << "Display: " << code << std::endl;
+        badge = code;
+        if (badge != "MN1 LIVE" && badge != "MN1 TRACKED")
+            layers.clear();
+        detail = message;
+    }
+    void fallback(const std::exception& e) {
+        log << "PC fallback: " << e.what() << std::endl;
+        session.reset();
+        head = {};
+        // Use the exceptions from the bundled Kit instead of matching localized
+        // messages or assuming every OpenXR failure means the runtime is absent.
+        if (auto* failure = dynamic_cast<const hi::XrFailure*>(&e)) {
+            if (failure->code == XR_ERROR_RUNTIME_UNAVAILABLE)
+                return status("NO RUNTIME", L"PC表示｜Sony OpenXR ランタイムを確認 → R");
+            if (failure->code == XR_ERROR_FORM_FACTOR_UNAVAILABLE ||
+                failure->code == XR_ERROR_FORM_FACTOR_UNSUPPORTED)
+                return status("NO MN1", L"PC表示｜MN1 接続・機種選択を確認 → R");
+            if (failure->code == XR_ERROR_EXTENSION_NOT_PRESENT)
+                return status("XR ERROR", L"PC表示｜OpenXR の描画方式を確認 [F10]");
+        }
+        if (dynamic_cast<const hi::mn1::WrongTarget*>(&e))
+            return status("NO MN1", L"PC表示｜Sony ランタイム・MN1 選択を確認 → R");
+        status("XR ERROR", L"PC表示｜XR エラー [F10] ログ [R] 再接続");
+    }
 
   public:
     Lean head;
-    std::wstring status = L"PC";
-    explicit Stereo(std::ostream& out) : log(out) {}
+    std::string badge = "PC ONLY", layers;
+    std::wstring detail = L"PC表示のみ [R] MN1 に接続";
+    explicit Stereo(std::ostream& out, Launch config) : log(out), options(config) {}
     void connect() {
         session.reset();
         head = {};
-        status = L"PC";
+        loggedPair = loggedTracking = loggedRings = false;
         try {
-            session = std::make_unique<mn1::Session>(log, "Orbit Pop");
-            status = L"MN1 waiting";
+            if (!configured) {
+                preferSonyRuntime(log, options.system);
+                configured = true;
+            }
+            auto start = [&](bool useDX) {
+                d3d = useDX;
+                auto api = useDX ? mn1::Backend::D3D11 : mn1::Backend::OpenGL;
+                session = std::make_unique<mn1::Session>(log, "Orbit Pop", api);
+                opened = Clock::now();
+            };
+            try {
+                start(options.d3d);
+            } catch (const std::exception& e) {
+                if (dynamic_cast<const hi::mn1::WrongTarget*>(&e))
+                    throw;
+                if (auto xr = dynamic_cast<const hi::XrFailure*>(&e)) {
+                    if (xr->code == XR_ERROR_RUNTIME_UNAVAILABLE ||
+                        xr->code == XR_ERROR_FORM_FACTOR_UNAVAILABLE ||
+                        xr->code == XR_ERROR_FORM_FACTOR_UNSUPPORTED)
+                        throw;
+                }
+                log << "Initial graphics path failed: " << e.what() << "; trying "
+                    << (options.d3d ? "OpenGL" : "D3D11") << std::endl;
+                start(!options.d3d);
+            }
+            status("XR WAIT", L"PC表示｜OpenXR 開始待ち");
         } catch (const std::exception& e) {
-            log << "PC fallback: " << e.what() << std::endl;
+            fallback(e);
         }
     }
     void center() {
         head = {};
+        loggedPair = loggedTracking = loggedRings = false;
         if (session)
             session->recenter();
     }
@@ -47,12 +210,21 @@ class Stereo {
                 connect();
             if (!session)
                 return false;
+            if (!stage.diagnostic)
+                loggedRings = false;
+            const bool readRings = stage.diagnostic && !loggedRings;
+            ProjectionCheck check;
             // Simulation and vertex updates are complete before frame(). Only
             // the projection matrix and the framebuffer change between eyes.
             float eyes[2]{};
             bool tracked = true;
             auto result = session->frame([&](const mn1::Eye& eye) {
-                target.render(eye, [&] { stage.render(dancer, glm::make_mat4(eye.panelMM.data())); });
+                auto panel = glm::make_mat4(eye.panelMM.data());
+                target.render(eye, [&] {
+                    stage.render(dancer, panel, eye.index);
+                    if (!loggedPair || !loggedTracking || readRings)
+                        check.sample(eye, panel, readRings);
+                });
                 eyes[eye.index] = eye.viewerMM[0];
                 tracked = tracked && eye.calibrated && eye.positionTracked;
             });
@@ -60,17 +232,33 @@ class Stereo {
             head.sample(submitted && tracked, eyes[0], eyes[1]);
             if (result == mn1::Frame::closed) {
                 session.reset();
-                status = L"PC";
-            } else if (!submitted)
-                status = L"MN1 waiting";
-            else
-                status = tracked ? L"MN1 3D + tracking" : L"MN1 3D";
+                status("PC ONLY", L"PC表示｜XR 接続終了 [R] 再接続");
+            } else if (result == mn1::Frame::held) {
+                loggedRings = false;
+                status("XR HELD", L"PC表示｜立体描画保留、顔位置・機種を確認");
+            } else if (!submitted && !loggedPair && Clock::now() - opened > std::chrono::seconds(45)) {
+                throw std::runtime_error("Timed out waiting for OpenXR READY");
+            } else if (!submitted) {
+                loggedRings = false;
+                status("XR WAIT", L"PC表示｜OpenXR 開始待ち");
+            } else {
+                if (tracked)
+                    status("MN1 TRACKED", L"MN1 立体送信中・位置追跡中");
+                else
+                    status("MN1 LIVE", L"MN1 立体送信中・位置追跡待ち");
+                detail += d3d ? L"｜D3D11" : L"｜OpenGL";
+                if (!loggedPair || (tracked && !loggedTracking) || readRings) {
+                    check.report(log, tracked, readRings);
+                    if (readRings)
+                        layers = std::string(d3d ? "D3D11" : "OpenGL") + "    " + check.layerStatus();
+                    loggedPair = true;
+                    loggedTracking |= tracked;
+                    loggedRings |= readRings;
+                }
+            }
             return submitted;
         } catch (const std::exception& e) {
-            log << "XR stopped: " << e.what() << std::endl;
-            session.reset();
-            head = {};
-            status = L"PC";
+            fallback(e);
             return false;
         }
     }
@@ -84,17 +272,18 @@ struct App {
     Stage stage;
     Avatar dancer;
     Player music;
-    std::vector<fs::path> models{"assets/Lumi.vrm"};
+    std::vector<fs::path> models{"assets/Melo.vrm", "assets/Seren.vrm", "assets/Lumi.vrm"};
     std::wstring caption;
     bool pcOnly;
-    App(Host& h, std::ostream& out, fs::path path, bool pc)
-        : host(h), log(out), data(std::move(path)), xr(log), pcOnly(pc) {
+    App(Host& h, std::ostream& out, fs::path path, Launch options)
+        : host(h), log(out), data(std::move(path)), xr(log, options), pcOnly(options.pc) {
+        stage.diagnostic = options.diagnostic;
         dancer.load(models[0]);
         std::error_code ec;
         for (auto& f : fs::directory_iterator("avatars", ec))
             if (f.is_regular_file(ec) && !_wcsicmp(f.path().extension().c_str(), L".vrm"))
                 models.push_back(f.path());
-        std::sort(models.begin() + 1, models.end());
+        std::sort(models.begin() + 3, models.end());
         std::ifstream in(data / "scores.txt");
         int n = 0;
         if (in >> n)
@@ -102,6 +291,9 @@ struct App {
         for (auto& rec : stage.records)
             if (in >> n)
                 rec = std::clamp(n, 0, 1000000);
+        int size;
+        if (in >> n >> size && n >= 0 && n < 3 && size >= 0 && size < 3)
+            stage.placement = {n, size};
         if (!pcOnly)
             xr.connect();
     }
@@ -110,6 +302,7 @@ struct App {
         out << stage.offset << '\n';
         for (int score : stage.records)
             out << score << '\n';
+        out << stage.placement.depth << ' ' << stage.placement.size << '\n';
         if (!out)
             log << "Unable to save scores" << std::endl;
     }
@@ -128,19 +321,34 @@ struct App {
     void menu(int key) {
         auto& g = stage.game;
         if (key == VK_ESCAPE) {
-            if (stage.diagnostic || stage.help)
-                stage.diagnostic = stage.help = false;
+            if (stage.diagnostic || stage.help || stage.studio)
+                stage.diagnostic = stage.help = stage.studio = false;
             else
                 host.quit = true;
             return;
         }
         if (key == VK_F1) {
             stage.diagnostic = !stage.diagnostic;
-            stage.help = false;
+            stage.studio = stage.help = false;
         }
         if (key == VK_F2) {
             stage.help = !stage.help;
-            stage.diagnostic = false;
+            stage.studio = stage.diagnostic = false;
+        }
+        if (key == VK_F9 || (key >= VK_F5 && key <= VK_F7)) {
+            stage.diagnostic = stage.help = false;
+            stage.studio = key == VK_F9 ? !stage.studio : true;
+            auto& p = stage.placement;
+            if (key == VK_F5)
+                p.depth = (p.depth + 1) % 3;
+            if (key == VK_F6)
+                p.size = (p.size + 1) % 3;
+            if (key == VK_F7)
+                p = {};
+            if (key != VK_F9)
+                save();
+            log << "Studio: foot z=" << p.z() << " mm, scale=" << p.percent() << "%" << std::endl;
+            return;
         }
         if (key == 'R') {
             pcOnly = false;
@@ -156,7 +364,7 @@ struct App {
             if (stage.help) {
                 stage.offset = std::clamp(stage.offset + 5 * delta, -200, 200);
                 save();
-            } else if (!stage.diagnostic)
+            } else if (!stage.diagnostic && !stage.studio)
                 g.id = (g.id + 10 + delta) % 10;
         }
         if (stage.help || stage.diagnostic) {
@@ -164,14 +372,12 @@ struct App {
                 stage.help = stage.diagnostic = false;
             return;
         }
-        if (key == 'V') {
-            if (models.size() > 1)
-                choose((stage.model + 1) % models.size());
-            else
-                MessageBoxW(
-                    host.window,
-                    L"選曲画面に .vrm をドロップするか、avatars フォルダーに入れて再起動してください。",
-                    title, MB_OK);
+        if (key == 'V')
+            choose((stage.model + 1) % models.size());
+        if (stage.studio) {
+            if (key == VK_RETURN)
+                stage.studio = false;
+            return;
         }
         if (key == VK_RETURN) {
             music.play(g.id);
@@ -206,6 +412,13 @@ struct App {
         }
         stage.tracked = xr.head.ready;
         stage.lean = host.lean() ? float(host.lean()) : xr.head.mm;
+        if (stage.mode == Playing && !host.active()) {
+            if (!stage.paused) {
+                stage.paused = true;
+                music.pause(true);
+            }
+            return;
+        }
         double seconds = stage.mode == Playing ? music.seconds() - stage.offset * .001 : 0;
         DWORD now = GetTickCount();
         auto advance = [&](double age) { g.tick((seconds - age) * songs[g.id].bpm / 60, stage.lean); };
@@ -236,15 +449,29 @@ struct App {
                 return;
             } else if (key == 'P') {
                 stage.paused = !stage.paused;
+                // Focus loss can swallow key-up events. Recheck physical
+                // inputs at the frozen beat before restarting the clock.
+                if (!stage.paused) {
+                    for (int lane = 0; lane < 4; ++lane)
+                        if (!host.laneDown(lane))
+                            g.release(lane);
+                    if (g.over()) {
+                        finish();
+                        return;
+                    }
+                }
                 music.pause(stage.paused);
                 return;
             } else if (!stage.paused) {
-                size_t lane = std::string("DFJK").find(char(key));
+                size_t lane = std::string(Host::laneKeys).find(char(key));
                 if (lane == std::string::npos)
                     continue;
                 stage.pad = event.controller;
                 advance((now - event.time) * .001);
-                g.press(int(lane));
+                if (event.released)
+                    g.release(int(lane));
+                else
+                    g.press(int(lane));
                 if (g.over()) {
                     finish();
                     return;
@@ -259,7 +486,7 @@ struct App {
     }
     void loop() {
         const auto start = Clock::now();
-        auto nextPreview = start;
+        auto nextPreview = start, previousPreview = start;
         while (host.pump(stage.mode == Playing)) {
             auto before = Clock::now();
             try {
@@ -276,13 +503,18 @@ struct App {
             stage.make(dancer, std::chrono::duration<float>(before - start).count());
             bool live = !pcOnly && xr.draw(stage, dancer, std::exchange(host.changed, false));
             if ((!live || before >= nextPreview) && !IsIconic(host.window)) {
-                host.viewport();
-                stage.render(dancer, glm::ortho(-34.02f, 34.02f, -68.04f, 68.04f, -96.f, 96.f));
+                auto panel = host.preview(std::chrono::duration<float>(before - previousPreview).count());
+                previousPreview = before;
+                // Use the same posed mesh and song tick for the second aspect ratio.
+                if (host.landscape)
+                    stage.layout(dancer, true);
+                stage.pcStatus(xr.badge, xr.layers);
+                stage.render(dancer, panel);
                 SwapBuffers(host.dc);
                 nextPreview = before + std::chrono::milliseconds(33);
             }
-            auto label = L"Orbit Pop    /    " + xr.status + L"    /    " +
-                         models[stage.model].stem().wstring() + L"    /    F2 Help";
+            auto label = L"Orbit Pop｜" + xr.detail + (host.active() ? L"" : L"｜入力待ち") + L"｜" +
+                         models[stage.model].stem().wstring();
             if (label != caption) {
                 caption = label;
                 SetWindowTextW(host.window, caption.c_str());
@@ -297,7 +529,7 @@ struct App {
     }
 };
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
         SetProcessDPIAware();
     try {
@@ -310,7 +542,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
         std::ofstream log(folder / "session.log");
         Host host;
         host.open(instance, static_cast<HMONITOR>(mn1::previewMonitor()));
-        App app(host, log, folder, std::wcscmp(args, L"--pc") == 0);
+        App app(host, log, folder, Launch{});
         app.loop();
         return 0;
     } catch (const std::exception& e) {

@@ -59,7 +59,7 @@ struct Session::Impl {
     hi::Display xr;
     bool first=true,closed=false;
 
-    Impl(std::ostream& out,const std::string& app):log(out),xr(out){
+    Impl(std::ostream& out,const std::string& app,Backend backend):log(out),xr(out){
         require(gl.dc && gl.rc,"Make a WGL context current before opening MN1");
         constexpr GLenum majorVersion=0x821B,minorVersion=0x821C;
         GLint major=0,minor=0;
@@ -85,7 +85,8 @@ struct Session::Impl {
         XrGraphicsBindingOpenGLWin32KHR binding{XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR};
         binding.hDC=gl.dc;
         binding.hGLRC=gl.rc;
-        xr.open(&binding,XR_MAKE_VERSION(major,minor,0),false,hi::Graphics::GL,inventory);
+        const auto api=backend==Backend::D3D11?hi::Graphics::D3D11:hi::Graphics::GL;
+        xr.open(&binding,XR_MAKE_VERSION(major,minor,0),false,api,inventory);
         require(xr.layered(),"MN1 requires the two-layer array profile");
     }
 
@@ -100,23 +101,25 @@ struct Session::Impl {
                 e.viewerMM.x,e.viewerMM.y,e.viewerMM.z},e.calibrated,xr.positionTracked()};
             std::copy_n(glm::value_ptr(e.panelMM),16,view.panelMM.begin());
             draw(view);
-            if(++count==2)glFinish(); // Hiyori's conservative barrier before XR release
+            // D3D11 reads back both completed layers synchronously before release.
+            if(++count==2 && !xr.usingD3D())glFinish();
         });
         gl.bind();
         if(!keep){closed=true; return Frame::closed;}
         if(!xr.live())return Frame::idle;
         if(count!=2)return Frame::held;
         if(first){
-            log<<"First stereo frame submitted via OpenGL, array 0=L 1=R"<<std::endl;
+            log<<"First stereo frame submitted via "<<(xr.usingD3D()?"D3D11":"OpenGL")
+               <<", array 0=L 1=R"<<std::endl;
             first=false;
         }
         return Frame::submitted;
     }
 };
 
-Session::Session(std::ostream& log,const std::string& app){
+Session::Session(std::ostream& log,const std::string& app,Backend backend){
     Restore guard;
-    impl=std::make_unique<Impl>(log,app);
+    impl=std::make_unique<Impl>(log,app,backend);
 }
 Session::~Session(){
     Restore guard;

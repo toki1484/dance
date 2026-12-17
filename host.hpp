@@ -3,6 +3,8 @@
 #include <shellapi.h>
 #include <xinput.h>
 #include <glad/gl.h>
+#include <glm/gtc/matrix_transform.hpp>
+#include <cmath>
 #include <vector>
 #include <string>
 #include <stdexcept>
@@ -14,9 +16,11 @@ struct Press {
     int key;
     DWORD time;
     bool controller = false;
+    bool released = false;
 };
 class Host {
     HGLRC gl = nullptr;
+    glm::vec2 previewOffset{0};
     WORD buttons = 0;
     DWORD port = 0;
     ULONGLONG nextPoll = 0;
@@ -88,33 +92,43 @@ class Host {
             return;
         XINPUT_STATE state{};
         if (XInputGetState(port, &state) != ERROR_SUCCESS) {
-            buttons = 0;
+            state.Gamepad.wButtons = 0; // disconnect releases any held notes
             port = (port + 1) % XUSER_MAX_COUNT;
             nextPoll = GetTickCount64() + 250;
-            return;
         }
         WORD down = state.Gamepad.wButtons;
         WORD edge = down & ~buttons;
+        WORD up = buttons & ~down;
         buttons = down;
         if (!active())
             return;
+        DWORD time = GetTickCount();
         auto emit = [&](int mask, int key) {
             if (edge & mask)
-                presses.push_back({key, GetTickCount(), true});
+                presses.push_back({key, time, true});
         };
         emit(XINPUT_GAMEPAD_DPAD_LEFT, VK_LEFT);
         emit(XINPUT_GAMEPAD_DPAD_RIGHT, VK_RIGHT);
         emit(XINPUT_GAMEPAD_START, playing ? 'P' : VK_RETURN);
         emit(XINPUT_GAMEPAD_BACK, VK_ESCAPE);
-        emit(XINPUT_GAMEPAD_X, playing ? 'D' : VK_F2);
-        emit(XINPUT_GAMEPAD_A, playing ? 'F' : VK_RETURN);
-        emit(XINPUT_GAMEPAD_Y, playing ? 'J' : 'V');
-        emit(XINPUT_GAMEPAD_B, playing ? 'K' : VK_ESCAPE);
+        constexpr int menuKeys[] = {VK_F2, VK_RETURN, 'V', VK_ESCAPE};
+        for (int i = 0; i < 4; ++i) {
+            emit(laneButtons[i], playing ? laneKeys[i] : menuKeys[i]);
+            if (playing && (up & laneButtons[i]) && !laneDown(i))
+                presses.push_back({laneKeys[i], time, true, true});
+        }
         emit(XINPUT_GAMEPAD_LEFT_SHOULDER, 'Q');
         emit(XINPUT_GAMEPAD_RIGHT_SHOULDER, 'E');
     }
 
   public:
+    static constexpr char laneKeys[] = "DFJK";
+    static constexpr WORD laneButtons[] = {XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_Y,
+                                           XINPUT_GAMEPAD_B};
+    bool laneDown(int lane) const {
+        return (buttons & laneButtons[lane]) || (GetKeyState(laneKeys[lane]) & 0x8000);
+    }
+    bool landscape = true;
     HWND window = nullptr;
     HDC dc = nullptr;
     bool changed = false, quit = false;
@@ -146,10 +160,10 @@ class Host {
         if (!GetMonitorInfoW(monitor, &mi))
             SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0);
         auto area = mi.rcWork;
-        int w = int(std::min((area.bottom - area.top - 104) / 2, area.right - area.left - 48));
-        w = std::clamp(w, 240, 760);
+        int w = int(std::min((area.bottom - area.top - 104) * 16 / 9, area.right - area.left - 56));
+        w = std::clamp(w, 480, 1600);
         const DWORD style = WS_OVERLAPPEDWINDOW;
-        RECT box{0, 0, w, 2 * w};
+        RECT box{0, 0, w, w * 9 / 16};
         AdjustWindowRect(&box, style, FALSE);
         int width = box.right - box.left, h = box.bottom - box.top;
         window = CreateWindowW(wc.lpszClassName, L"Orbit Pop", style, (area.left + area.right - width) / 2,
@@ -169,6 +183,11 @@ class Host {
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
             if (m.message == WM_QUIT)
                 quit = true;
+            if (playing && (m.message == WM_KEYUP || m.message == WM_SYSKEYUP)) {
+                for (int i = 0; i < 4; ++i)
+                    if (m.wParam == WPARAM(laneKeys[i]) && !(buttons & laneButtons[i]))
+                        presses.push_back({laneKeys[i], m.time, false, true});
+            }
             if ((m.message == WM_KEYDOWN || (m.message == WM_SYSKEYDOWN && m.wParam == VK_F10)) &&
                 !(m.lParam & (1L << 30))) {
                 presses.push_back({int(m.wParam), m.time});
@@ -180,12 +199,34 @@ class Host {
         gamepad(playing);
         return !quit;
     }
-    void viewport() {
+    // Monocular desktop preview only. The real stereo cameras are supplied by
+    // OpenXR. An off-axis frustum keeps the glass (z = 0) stationary as the
+    // virtual viewer moves; rotating the entire model would also move the HUD.
+    glm::mat4 preview(float elapsed) {
         RECT r{};
         GetClientRect(window, &r);
-        int w = std::min(r.right, r.bottom / 2);
+        landscape = r.right >= r.bottom;
+        float ratio = landscape ? 16.f / 9 : .5f;
+        int w = std::max(1, std::min(int(r.right), int(r.bottom * ratio)));
+        int h = std::max(1, int(std::lround(w / ratio)));
+        int x = (r.right - w) / 2, y = (r.bottom - h) / 2;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glViewport((r.right - w) / 2, (r.bottom - 2 * w) / 2, w, 2 * w);
+        glViewport(x, y, w, h);
+        RECT panel{x, y, x + w, y + h};
+        POINT p{};
+        glm::vec2 offset(0);
+        if (GetCursorPos(&p) && WindowFromPoint(p) == window && ScreenToClient(window, &p) &&
+            PtInRect(&panel, p)) {
+            offset.x = 50.f * (2.f * (p.x - x) / w - 1.f);
+            offset.y = 24.f * (1.f - 2.f * (p.y - y) / h);
+        }
+        previewOffset += (offset - previewOffset) * (1.f - std::exp(-12.f * elapsed));
+        const float eyeX = previewOffset.x, eyeY = previewOffset.y;
+        constexpr float distance = 400.f, nearMM = 100.f, k = nearMM / distance;
+        float half = ratio * 68.04f;
+        return glm::frustum((-half - eyeX) * k, (half - eyeX) * k, (-68.04f - eyeY) * k, (68.04f - eyeY) * k,
+                            nearMM, 1000.f) *
+               glm::translate(glm::mat4(1), glm::vec3(-eyeX, -eyeY, -distance));
     }
     ~Host() {
         if (gl) {

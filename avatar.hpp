@@ -34,14 +34,16 @@ struct Avatar {
         int node, skin;
         Batch batch;
         std::vector<Point> points;
+        std::vector<vec2> expressionUV;
     };
     std::vector<Joint> nodes;
     std::vector<Skin> skins;
     std::vector<Part> parts;
     std::map<std::string, int> bones;
-    bool legacy = false;
+    bool legacy = false, melo = false;
     float height = 1;
     vec3 center{};
+    std::array<vec3, 2> ankles{};
 
     Avatar() = default;
     Avatar(const Avatar&) = delete;
@@ -49,7 +51,7 @@ struct Avatar {
     Avatar(Avatar&&) = default;
     Avatar& operator=(Avatar&&) = default;
     void load(std::filesystem::path path);
-    void pose(float beat, int song);
+    void pose(float beat, int song, Placement placement = {});
 
   private:
     // Several materials can share one atlas. The map owns GL names, not batches.

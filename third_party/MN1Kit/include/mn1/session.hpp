@@ -21,6 +21,9 @@ struct Eye {
 void* previewMonitor();
 
 enum class Frame { idle, held, submitted, closed };
+// The optional D3D11 backend changes the OpenXR binding only. Both paths
+// give the application a two-layer GL texture and identical panel matrices.
+enum class Backend { OpenGL, D3D11 };
 
 class Session final {
     struct Impl;
@@ -28,7 +31,8 @@ class Session final {
 public:
     // Windows x64. Keep log and the current WGL context alive until destruction.
     // Use the same render thread throughout. On exception discard the session.
-    explicit Session(std::ostream& log, const std::string& appName="MN1 Sample");
+    explicit Session(std::ostream& log, const std::string& appName="MN1 Sample",
+                     Backend backend=Backend::OpenGL);
     ~Session();
     Session(const Session&)=delete;
     Session& operator=(const Session&)=delete;

@@ -244,7 +244,10 @@ void Display::open(const void* graphicsBinding,XrVersion version,bool allowUnkno
     if(has(glName) && hasD3D)alternate=dx?Graphics::GL:Graphics::D3D11;
 #if defined(_WIN32) && defined(HIYORI_D3D11)
     if(dx){
-        d3d=std::make_shared<XrD3D>(instance,system,log);
+        need(graphicsBinding && independent && arrayOnly && !restore9 && !fullPortrait &&
+             !disableLayers && !srdPacked,"D3D11 requires the native stereo array profile");
+        const auto* gl=static_cast<const XrGraphicsBindingOpenGLWin32KHR*>(graphicsBinding);
+        d3d=std::make_shared<XrD3D>(instance,system,log,*gl);
         graphicsBinding=d3d->binding();
     }else
 #endif
@@ -307,6 +310,12 @@ void Display::initChain(bool sonySrd){
     ci.sampleCount=ci.faceCount=ci.mipCount=1;
     XrResult created=XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
     auto create=[&](int w,int h,bool array){
+        if(d3d){
+            for(const auto& view:views)
+                need(array && w==int(view.recommendedImageRectWidth) &&
+                     h==int(view.recommendedImageRectHeight),
+                     "D3D11 requires two equal full-size eye images");
+        }
         ci.width=w;ci.height=h;ci.arraySize=array?2:1;
         log<<"XR request "<<w<<"x"<<h<<" layers="<<ci.arraySize<<std::endl;
         for(int64_t f:preferred){
@@ -468,8 +477,8 @@ void Display::initChain(bool sonySrd){
        <<" submission="<<(srdPacked?"full pair per view":dual()?"two swapchains":layers?"layers":"separate")<<std::endl;
 #if defined(_WIN32) && defined(HIYORI_D3D11)
     if(d3d){
-        n=dual()?d3d->initPair(chain,rightChain,width,height,ci.format)
-                :d3d->init(chain,width,height,ci.format,layers);
+        need(layers && !dual(),"D3D11 requires a single array swapchain");
+        n=d3d->init(chain,width,height,ci.format);
         log<<"D3D11 images "<<n<<std::endl;
         return;
     }
@@ -774,8 +783,8 @@ bool Display::step(const Optics& settings,const std::function<void(const Eye&)>&
                     check(waited,"xrWaitSwapchainImage");
                     ready[slot]=true;
                 }
-                // Only private GL staging can span two D3D destinations.
-                const bool bridge=(layers || dual()) && bool(d3d);
+                // D3D11 uses private GL array storage with the very same
+                // viewport and layer addressing as the GL swapchain.
                 unsigned textures[2]{};
                 for(int slot=0;slot<slots;++slot){
 #if defined(_WIN32) && defined(HIYORI_D3D11)
@@ -798,12 +807,10 @@ bool Display::step(const Optics& settings,const std::function<void(const Eye&)>&
                     const auto& region=rect[rightHalfFirst()?1-i:i];
                     auto& submitted=view.subImage.imageRect;
                     submitted=fullPair()?XrRect2Di{{0,0},{width,height}}:region;
-                    if(d3d)submitted.offset.y=height-submitted.extent.height;
-                    const int x=bridge?i*width:region.offset.x;
-                    draw({textures[slot],bridge?width*2:width,height,x,region.extent.width,
+                    draw({textures[slot],width,height,region.offset.x,region.extent.width,
                           region.extent.height,panelProjection[i]*settings.legacyMM(),panelProjection[i],
                           origin[i],settings,calibrated,
-                          layers&&!bridge?i:-1,i,restore9});
+                          layers?i:-1,i,restore9});
                 }
                 if(!loggedViews){
                     if(sharedPortrait)log<<"XR SBS memory order="<<(rightFirst?"RL":"LR")<<std::endl;
@@ -824,10 +831,7 @@ bool Display::step(const Optics& settings,const std::function<void(const Eye&)>&
                     loggedViews=true;
                 }
 #if defined(_WIN32) && defined(HIYORI_D3D11)
-                if(d3d){
-                    if(dual())d3d->submitPair(indices[0],indices[1]);
-                    else d3d->submit(indices[0]);
-                }
+                if(d3d)d3d->submit(indices[0]);
 #endif
                 for(int slot=0;slot<slots;++slot){
                     ready[slot]=false;

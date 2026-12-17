@@ -167,11 +167,20 @@ class Track {
                 pitch = resolve(pitch, root(bar));
             if (bar / 8 == 1)
                 pitch -= 12;
+            // A pair shares one attack. Give it a second chord tone rather
+            // than synthesizing a zero-length lead before the next head.
+            bool pair = i + 1 < notes.size() && notes[i + 1].beat == b;
+            if (pair)
+                ++i;
             double next = i + 1 < notes.size() ? notes[i + 1].beat : endBeat - 4;
             double hold = (next - b) * (id == 6 ? .67 : .94);
             int midi = song.key + pitch;
             tone(Lead, b, hold, midi, .37f);
             tone(Bell, b, .19, midi + 12, .08f); // attacks mark even the closely spaced notes
+            if (pair)
+                tone(Lead, b, hold, song.key + resolve(pitch + 4, root(bar)), .19f);
+            if (notes[i].duration > 0)
+                tone(Pad, b, notes[i].duration, midi - 12, .14f);
             if (bar >= 16)
                 tone(Lead, b, hold, midi - 12, .12f);
         }

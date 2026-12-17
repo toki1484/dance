@@ -5,8 +5,8 @@ Orbit Pop third-party notices
   OpenXR-Apache2.txt, glm-COPYING.txt and glad.txt.
 * VRM import uses JSON for Modern C++ 3.11.3 and stb_image 2.30.
   See nlohmann-json.txt and stb-image.txt.
-* The bundled glyph atlas was rendered from DejaVu Sans Bold.
-  See dejavu.txt.
+* The bundled glyph atlas was rendered from Fredoka and Noto Sans CJK JP.
+  See fredoka.txt and noto-cjk.txt.
 * MinGW-w64 builds include runtime code covered by mingw.txt and the
   GCC Runtime Library Exception, version 3.1. See GCC-GPL-3.txt and
   GCC-Runtime-Exception.txt.

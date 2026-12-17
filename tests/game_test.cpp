@@ -7,36 +7,112 @@
 int main() {
     for (int i = 0; i < 4; i++) {
         float arrival = Flight::fraction(8, 8);
-        assert(Flight::fraction(5, 8) == 0 && arrival == 1);
+        assert(Flight::fraction(8 - Flight::flightBeats, 8) == 0 && arrival == 1);
         assert(Flight::z(0) < footZ && Flight::z(arrival) > 0);
         assert(Flight::y(0) > Flight::y(arrival));
         assert(std::abs(Flight::z(arrival) - Flight::keyboardZ) < 1e-4);
         assert(Flight::y(arrival) == Flight::keyboardY);
+        assert(Flight::y(arrival, true) == Flight::keyboardY);
+        assert(std::abs(Flight::x(i, arrival, true)) > std::abs(Flight::x(i, arrival)));
+    }
+    for (int size = 0; size < 3; ++size) {
+        for (int depth = 0; depth < 3; ++depth) {
+            Placement p{depth, size};
+            float tilt = std::tan(25.f * circleRad / 360.f);
+            assert(std::abs(p.y() - footY + tilt * (p.z() - footZ)) < .001f);
+            assert(p.z() < 0 && p.z() > Flight::z(0));
+            assert(p.frontLimit() - p.z() > 39.f);
+            assert(p.percent() == (size == 0 ? 100 : size == 1 ? 110 : 90));
+        }
     }
     Game game;
     for (int id = 0; id < 10; id++) {
         game.start(id);
         std::set<int> lanes;
         double last = -1;
-        int previous = -1;
+        std::array<double, 4> ends{};
+        int previous = -1, holds = 0, pairs = 0;
         for (auto& note : game.notes) {
-            assert(!note.done && note.beat > last && note.beat >= 4 && note.beat < 100);
+            assert(!note.done && !note.holding && note.beat >= last && note.beat >= 4 && note.end() < 100);
             assert(note.lane >= 0 && note.lane < 4);
             lanes.insert(note.lane);
-            if (note.beat - last == .5)
-                assert(previous != note.lane);
+            assert(note.beat >= ends[note.lane] + 1);
+            assert(ends[3 - note.lane] < note.beat); // no opposite XInput buttons
+            ends[note.lane] = note.end();
+            int fingers = 0;
+            for (double end : ends)
+                fingers += end >= note.beat;
+            assert(fingers <= 2);
+            if (note.beat == last) {
+                assert(note.duration == 0 && (note.lane ^ previous) == 2);
+                ++pairs;
+            }
+            if (note.duration != 0) {
+                assert(note.duration >= 1 && note.duration <= 2.5);
+                assert(note.beat == 8 + 8 * holds);
+                ++holds;
+            }
             previous = note.lane;
             last = note.beat;
             game.tick(note.beat, game.side * 18.f);
             game.press(note.lane);
+            assert(game.holding(note.lane) == (note.duration != 0));
         }
         assert(lanes.size() == 4);
+        assert(holds == 12 && pairs == (id < 3 ? 1 : id < 7 ? 4 : 6));
         assert(!game.over());
         game.tick(endBeat, 0);
         int size = int(game.notes.size());
         assert(game.over() && game.best == size && game.hp == 100);
         assert(game.counts[0] == size && game.bonus == 6);
         assert(game.score == size * 1000 + 9000);
+        assert(size == (id < 3 ? 120 : id < 7 ? 144 : 174));
+        for (auto& note : game.notes)
+            assert(note.done && !note.holding);
+        // Each hold counts once, using its head timing. Releasing the tail
+        // more than 90 ms early breaks the combo and deals one Fail.
+        for (int early : {91, 90, 0, -100}) {
+            game.start(id);
+            game.notes = {{8, 0, false, 2}, {9, 2}};
+            game.tick(8 + .060 / game.seconds(1), 0);
+            game.press(0);
+            game.press(0); // duplicate edge from a second device
+            assert(game.holding(0) && game.hits[0].grade == 1 && game.score == 0);
+            game.tick(9, 0);
+            game.press(2);
+            game.release(2);
+            assert(game.holding(0) && game.score == 1000 && game.combo == 1);
+            game.tick(10 - early * .001 / game.seconds(1), 0);
+            assert(game.holding(0) == (early > 0));
+            game.release(0);
+            game.release(0);
+            game.tick(11, 0);
+            assert(!game.holding(0) && game.notes[0].done);
+            if (early > 90)
+                assert(game.hp == 90 && game.combo == 0 && game.counts[3] == 1 && game.score == 1000);
+            else
+                assert(game.hp == 100 && game.combo == 2 && game.counts[1] == 1 && game.score == 1600);
+        }
+        game.start(id);
+        game.notes = {{8, 0, false, 2}};
+        game.tick(10, 0);
+        game.release(0);
+        assert(game.counts[3] == 1 && game.hp == 90 && !game.holding(0));
+        game.start(id);
+        game.notes = {{8, 1}, {8, 3}};
+        game.tick(8, 0);
+        game.press(3);
+        game.press(1);
+        assert(game.counts[0] == 2 && game.combo == 2);
+        game.start(id);
+        game.notes = {{8, 1}, {8, 3}, {8.5, 2}};
+        game.tick(8 + .140 / game.seconds(1), 0);
+        game.press(3);
+        game.press(1);
+        assert(game.counts[3] == 2 && game.hp == 80 && !game.notes[2].done);
+        game.tick(8.5, 0);
+        game.press(2);
+        assert(game.counts[0] == 1);
         for (int sign : {-1, 1})
             for (int ms : {0, 45, 46, 90, 91, 130, 131, 165}) {
                 game.start(id);
@@ -92,5 +168,5 @@ int main() {
     assert(head.mm == 0);
     head.sample(true, 0, std::numeric_limits<float>::quiet_NaN());
     assert(!head.ready);
-    std::cout << "10 charts, timing windows, fail/HP, overlap, head tracking passed\n";
+    std::cout << "10 charts, timing windows, holds, paired taps, fail/HP, overlap, head tracking passed\n";
 }

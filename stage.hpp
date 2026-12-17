@@ -1,50 +1,301 @@
 #pragma once
-#include "avatar.hpp"
+#include "highway.hpp"
 enum Mode { Menu, Playing, Result };
-struct Stage {
-    Batch back, front, text, overlay, topText, lights, glow;
+struct Stage : Highway {
     Renderer renderer;
     Game game;
     Mode mode = Menu;
-    bool pad = false, diagnostic = false;
+    bool pad = false, diagnostic = false, studio = false;
+    Placement placement;
     bool paused = false, help = false, tracked = false;
     int model = 0, offset = 0;
     std::array<int, 10> records{};
     float lean = 0;
-    const Color lanes[4] = {mint, gold, pink, 0xad8aff};
     Stage() {
         auto file = readFile("assets/type.png");
         text.upload(file.data(), int(file.size()), true);
-        topText.texture = text.texture;
+        topText.texture = eyeLetters.texture = text.texture;
     }
-    void sparkle(Batch& b, vec3 p, float size, Color color) {
-        for (float x : {-1.f, 1.f})
-            for (float y : {-1.f, 1.f}) {
-                b.quad(p, p + X * x * size, p + (X * x + Y * y) * size * .24f, p + Y * y * 1.32f * size,
-                       rgba(color));
+    std::string modelName() const {
+        static constexpr const char* names[]{"Melo", "Seren", "Lumi"};
+        return model < 3 ? names[model] : "VRM " + std::to_string(model - 2);
+    }
+    static std::string digits(int n, int count = 2) {
+        auto str = std::to_string(n);
+        return std::string(std::max(0, count - int(str.size())), '0') + str;
+    }
+    void panel(float x, float y, float w, float h, Color color = iris) {
+        front.pill({x, y, 0}, w, h, rgba(color, .62f), 2.8f);
+        front.pill({x, y, 0}, w - .54f, h - .54f, rgba(0x10142f, .95f), 2.6f);
+    }
+    void title(const std::string& name, float x, float y, float size, Color a, Color b, float slant = .16f) {
+        text.label(name, x, y - .74f, size, 0x22184f, 0, slant);
+        size_t first = text.vertices.size();
+        text.label(name, x, y, size, white, 0, slant);
+        for (size_t i = first; i < text.vertices.size(); i++) {
+            auto& v = text.vertices[i];
+            v.color = mix(rgba(a), rgba(b), clamp(.5f + (v.p.y - y) / size, 0.f, 1.f));
+        }
+    }
+    void playStats() {
+        auto& g = game;
+        float progress = clamp(float(g.beat / endBeat), 0.f, 1.f);
+        float ratio = clamp(g.score / (1000.f * g.notes.size()), 0.f, 1.f);
+        float x = wide ? -107.f : -29.f;
+        float y = wide ? 58 : 61;
+        int rank = ratio >= .94 ? 4 : ratio >= .83 ? 3 : ratio >= .67 ? 2 : ratio >= .46 ? 1 : 0;
+        Color grades[] = {lime, ice, iris, bloom, lemon};
+        float w = wide ? 52.f : 21.f;
+        float left = x + (wide ? 9.4f : 4.9f);
+        front.pill({x, y, 0}, wide ? 13.5f : 6.8f, wide ? 15.f : 8.6f, rgba(0x1c214e, .91f), 1.1f);
+        text.label(std::string(1, "DCBAS"[rank]), x, y, wide ? 10.7f : 5.7f, grades[rank], 0, .1f);
+        text.label("SCORE", left + (wide ? 5.6f : 4.2f), y + (wide ? 5.65f : 3.4f), wide ? 3.f : 1.95f, snow);
+        front.pill({left + w / 2, y, 0}, w, wide ? 2.85f : 1.44f, rgba(0x565688));
+        front.pill({left + w * ratio / 2, y, 0}, w * ratio, wide ? 2.85f : 1.44f, rgba(grades[rank]));
+        for (int i = 0; i < 4; i++) {
+            float loc = left + w * (i == 0 ? .46f : i == 1 ? .67f : i == 2 ? .83f : .94f);
+            front.box({loc, y, 0}, .22f, wide ? 3.8f : 1.75f, rgba(white));
+            if (wide)
+                text.label(std::string(1, "CBAS"[i]), loc, y + 4.4f, 2.5f, snow);
+        }
+        text.label(digits(g.score, 8), left + (wide ? 16.f : 9.f), y - (wide ? 5.75f : 3.55f),
+                   wide ? 5.1f : 2.85f, snow);
+        float right = wide ? 94 : 31, lifeW = wide ? 41 : 20;
+        Color life = g.hp > 30 ? 0x74f9ac : 0xff525e;
+        front.heart({right - lifeW - (wide ? 4.3f : 2.5f), y, 0}, wide ? 2.48f : 1.55f, life);
+        text.label("LIFE", right - lifeW + (wide ? 3.5f : 2.15f), y + (wide ? 4.3f : 3.24f),
+                   wide ? 3 : 1.95f);
+        text.label(std::to_string(g.hp), right - (wide ? 3.5f : 2.5f), y + (wide ? 4.3f : 3.24f),
+                   wide ? 3.8f : 2.3f);
+        front.pill({right - lifeW / 2, y, 0}, lifeW, wide ? 3 : 1.92f, rgba(0x434570));
+        front.pill({right - lifeW + lifeW * g.hp / 200, y, 0}, lifeW * g.hp / 100, wide ? 3 : 1.92f,
+                   rgba(life));
+        if (wide) {
+            front.ring({107, 59, 0}, 4.6f, 4.6f, rgba(snow));
+            for (float i : {-1.05f, 1.05f})
+                front.box({107 + i, 59, 0}, 1.18f, 4.25f, rgba(night));
+            text.label(pad ? "START" : "P", 107, 51.8f, 2.45f, lilac);
+            panel(-87, 22, 51, 16, blue);
+            text.label(songs[g.id].title, -87, 24.2f, 3.95f);
+            text.label("TRACK " + digits(g.id + 1) + "    /    " + std::to_string(songs[g.id].bpm) + " BPM",
+                       -87, 18.8f, 2.35f, ice);
+        }
+        front.box({0, 67.64f, 0}, half() * 2, .6f, rgba(0x292b55));
+        front.box({half() * (progress - 1), 67.64f, 0}, half() * 2 * progress, .6f, rgba(ice));
+        if (g.combo) {
+            float cx = wide ? 90 : 23.85f, cy = wide ? 13 : 44;
+            float kick = 1 + .09f * expf(-14.f * float(g.seconds(g.beat - g.last)));
+            glow.halo({cx, cy, 0}, wide ? 32 : 11, wide ? 23 : 10, 0xb335ff, .38f);
+            text.label("COMBO", cx, cy + (wide ? 12.5f : 5.2f), wide ? 4.2f : 1.96f, lilac);
+            title(std::to_string(g.combo), cx, cy, (wide ? 16.8f : 6.8f) * kick, 0xd3b6ff, white, .06f);
+        }
+        float hitAt = g.last;
+        int grade = g.grade;
+        for (auto& hit : g.hits)
+            if (hit.beat > hitAt) {
+                hitAt = hit.beat;
+                grade = hit.grade;
             }
+        bool bonus = g.beat - g.flash < 1.6;
+        bool ready = beat < 3.98f;
+        if (ready || bonus || (grade >= 0 && g.seconds(g.beat - hitAt) < .46)) {
+            const char* name[] = {"PERFECT", "GREAT", "GOOD", "FAIL"};
+            const Color color[] = {ice, lime, lemon, 0xff657e};
+            std::string word = bonus   ? "LEAN  +1500"
+                               : ready ? "READY  " + std::to_string(4 - int(beat))
+                                       : name[grade];
+            auto c = bonus ? lemon : ready ? ice : color[grade];
+            float age = ready || bonus ? 0 : float(g.seconds(g.beat - hitAt));
+            float scale = 1 + .16f * expf(-age * 17);
+            float h = (wide ? 6.5f : 3.55f) * scale;
+            float xx = wide ? -79.f : -21.8f;
+            float yy = (wide ? -1.3f : 44.f) + age * 4;
+            if (!wide)
+                h = 2.63f * scale;
+            glow.halo({xx, yy, 0}, wide ? 32 : 13, h * 1.63f, c, .52f);
+            for (int j = 0; j < 8; j++) {
+                float a = circleRad * j / 8;
+                text.label(word, xx + .44f * cosf(a), yy + .44f * sinf(a), h, 0x191534, 0, .17f);
+            }
+            title(word, xx, yy, h, c, white, .17f);
+        }
+        if (g.gate < 100 && g.gate - g.beat < 3.5) {
+            float x = wide ? 89.f : 15.f, y = wide ? -9.f : -63.75f;
+            panel(x, y, 28, 5.6f, iris);
+            front.box({x, y, 0}, 24, .42f, rgba(iris));
+            front.box({x + g.side * 9, y, 0}, 4.6f, 3.25f, rgba(lemon));
+            front.ring({x + std::clamp(lean * .5f, -10.f, 10.f), y, 0}, 1.26f, 1.26f, rgba(snow), 24);
+            text.label(g.side < 0 ? "< LEAN LEFT" : "LEAN RIGHT >", wide ? x : -15, y + (wide ? 6.1f : 0.f),
+                       wide ? 3.2f : 2.36f, lemon);
+        } else if (!wide)
+            text.label(songs[g.id].title, 0, -64, 2.55f, lilac);
     }
-    void ribbon(float y, float w, float h, Color c, float tilt = .18) {
-        vec3 p(0, y, 0), r(w / 2, 0, 0), t(h * tilt, h / 2, 0);
-        front.quad(p - r - t, p + r - t, p + r + t, p - r + t, rgba(c));
+
+    void menuCard() {
+        auto& song = songs[game.id];
+        float x = wide ? -78 : 0, y = wide ? 31.5f : 55.6f;
+        glow.halo({x, y, 0}, 46, 16, iris, .40f);
+        if (wide) {
+            auto center = vec3(x, y, 0);
+            for (int i = 0; i < 92; i++) {
+                auto at = [&](int j) {
+                    float a = j * circleRad / 92;
+                    return center + vec3(39 * cosf(a), 9.6f * sinf(a) + 5.4f * cosf(a), 3 * sinf(a));
+                };
+                front.line(at(i), at(i + 1), .28f, rgba(ice, .79f));
+            }
+            float a = -beat * .45f;
+            vec3 comet = center + vec3(39 * cosf(a), 9.6f * sinf(a) + 5.4f * cosf(a), 3 * sinf(a));
+            sparkle(front, comet, 2.15f, snow);
+            glow.halo(comet, 8, 8, ice, .86f);
+        }
+        text.label("O R B I T    /    L I V E", x, y + (wide ? 15.5f : 8.3f), wide ? 2.86f : 1.9f, ice);
+        title("Orbit", x - (wide ? 16.8f : 12.4f), y, wide ? 13.3f : 9.5f, 0x7fe9ff, white);
+        title("Pop", x + (wide ? 21.f : 15.8f), y, wide ? 13.3f : 9.5f, 0xf585df, white);
+        if (wide) {
+            text.label("TRACK  SELECT", 78, 53, 4.7f, white, 0, .1f);
+            for (int j = 0; j < 10; j++) {
+                bool sel = j == game.id;
+                float px = sel ? 75.f : 78.f, py = 41 - j * 9.55f;
+                if (sel)
+                    glow.halo({px, py, 0}, 52, 10, iris, .27);
+                front.pill({px, py, 0}, 66, 8.5f, rgba(sel ? ice : 0x171b40, sel ? 1 : .87f), 1.85f);
+                front.pill({px - 31, py, 0}, .92f, 5, rgba(sel ? night : songs[j].accent));
+                text.label(digits(j + 1), px - 26, py, 2.55f, sel ? night : lilac);
+                text.label(songs[j].title, px - 2, py, 3.25f, sel ? night : snow);
+                text.label(std::to_string(songs[j].bpm), px + 25, py, 2.55f, sel ? night : lilac);
+            }
+            text.label(pad ? "D-PAD    SELECT" : "<    SELECT    >", 78, -56.6f, 2.78f, ice);
+        }
+        float cy = wide ? -.7f : -37.f;
+        panel(x, cy, wide ? 68 : 60, wide ? 23 : 17, iris);
+        text.label(song.title, x, cy + (wide ? 3 : 2.05f), wide ? 5.4f : 4.1f, snow);
+        text.label(std::to_string(song.bpm) + " BPM", x - (wide ? 15 : 12), cy - (wide ? 5 : 4),
+                   wide ? 3.14f : 2.29f, ice);
+        text.label("BEST " + std::to_string(records[game.id]), x + (wide ? 13 : 10), cy - (wide ? 5 : 4),
+                   wide ? 3.14f : 2.29f, 0xffb6ed);
+        if (!wide) {
+            for (int s : {-1, 1})
+                text.label(s < 0 ? "<" : ">", s * 26, cy, 3.5f, ice);
+            front.pill({0, cy + 9, 0}, 24, 4.15f, rgba(0x5846ae));
+            text.label("TRACK  " + digits(game.id + 1) + " / 10", 0, cy + 9, 2.1f);
+        }
+        float by = wide ? -24 : -51.88f;
+        front.pill({x, by - 1, 0}, wide ? 53 : 42, wide ? 12 : 7.3f, rgba(0x6b3e9a));
+        front.pill({x, by, 0}, wide ? 53 : 42, wide ? 12 : 7.3f, rgba(0xfe83d1));
+        text.label(pad ? "A   PLAY" : "ENTER   PLAY", x, by, wide ? 4.25f : 2.85f, night);
+        float keysY = wide ? -39 : -59.5f;
+        text.label(std::string(pad ? "Y" : "V") + "   " + modelName(), x - (wide ? 14 : 11), keysY,
+                   wide ? 3.6 : 2.35, snow);
+        text.label(pad ? "X   HELP" : "F2   HELP", x + (wide ? 14 : 11), keysY, wide ? 3.6 : 2.35, snow);
+    }
+    void resultCard() {
+        float x = wide ? 76 : 0, y = wide ? 8 : -40;
+        panel(x, y, 63, 29, iris);
+        auto& g = game;
+        title(g.hp ? "STAGE CLEAR" : "TRY AGAIN", x, y + 10, 4.4f, g.hp ? ice : pink, snow);
+        text.label(std::to_string(g.score) + " pts", x, y + 3.4f, 4.65f, snow);
+        text.label("BEST " + std::to_string(g.best) + "    LEAN " + std::to_string(g.bonus), x, y - 2, 2.24f,
+                   lilac);
+        const char* label[] = {"Perfect", "Great", "Good", "Fail"};
+        for (int i = 0; i < 4; i++) {
+            float px = x + (i - 1.5f) * 14;
+            text.label(label[i], px, y - 6.65f, 2.35f, i == 3 ? pink : ice);
+            text.label(std::to_string(g.counts[i]), px, y - 10.5f, 2.5f);
+        }
+        front.pill({x, y - 19.5f, 0}, 41, 6.7f, rgba(ice));
+        text.label(pad ? "A   TRACKS" : "ENTER   TRACKS", x, y - 19.5f, 2.5f, night);
+        if (wide)
+            title(songs[g.id].title, -78, 0, 6, ice, white);
+    }
+    void instructions() {
+        panel(0, 0, 63, 124, iris);
+        text.jp(U"遊び方", 0, 54, 4.6f, snow);
+        text.jp(U"判定ラインに重なる瞬間に押してね", 0, 46, 2.48f, ice);
+        for (int i = 0; i < 4; i++) {
+            float x = (i - 1.5f) * 13;
+            front.pill({x, 37, 0}, 11, 8, rgba(lanes[i]), 1.8f);
+            text.label(std::string(1, (pad ? "XAYB" : "DFJK")[i]), x, 37, 4.3f, night);
+        }
+        text.jp(U"金色は帯の終わりまで長押し", 0, 28, 2.5f, lemon);
+        text.jp(U"緑のペアは同時押し", 0, 22.4f, 2.5f, lime);
+        const char* label[] = {"Perfect", "Great", "Good", "Fail"};
+        const char* ms[] = {"45 ms", "90 ms", "130 ms", "Miss"};
+        const char* points[] = {"+1,000", "+600", "+300", "-10 HP"};
+        for (int i = 0; i < 4; i++) {
+            float y = 15 - i * 5.8f;
+            text.label(label[i], -17, y, 2.9f, i == 3 ? pink : ice);
+            text.label(ms[i], 0, y, 2.65f, snow);
+            text.label(points[i], 17, y, 2.65f, i == 3 ? pink : lilac);
+        }
+        text.jp(U"合図で頭を左右に約２cm動かそう", 0, -10, 2.33f, ice);
+        text.jp(pad ? U"LB / RB で代用" : U"Q / E で代用", 0, -15.4f, 2.24f, lilac);
+        text.jp(pad ? U"Start  一時停止" : U"P  一時停止", 0, -21, 2.25f, snow);
+        text.jp(U"左右キーでタイミング調整", 0, -30, 2.46f, snow);
+        text.label("<   " + std::to_string(offset) + " ms   >", 0, -37, 3.64f, ice);
+        text.jp(U"音が遅い場合は値を増やす", 0, -44, 2.1f, lilac);
+        text.jp(pad ? U"A  戻る" : U"Enter  戻る", 0, -55, 2.8f, snow);
+    }
+    void studioCard() {
+        title(modelName() + "   /   STUDIO", 0, 58, 3.85f, ice, snow);
+        text.jp(U"頭を左右に動かしてみよう", 0, 51, 2.3f, lilac);
+        panel(0, -42, 59, 21);
+        text.jp(U"飛び出し", -14, -36, 2.55f, snow);
+        text.jp(U"大きさ", 14, -36, 2.55f, snow);
+        const char32_t* levels[] = {U"控えめ", U"標準", U"手前"};
+        text.jp(levels[placement.depth], -14, -42, 3.5f, bloom);
+        text.label(std::to_string(placement.percent()) + "%", 14, -42, 3.8f, ice);
+        for (int s : {-1, 1}) {
+            front.pill({14 * s, -48, 0}, 13, 4.7f, rgba(s < 0 ? bloom : ice));
+            text.label(s < 0 ? "F5" : "F6", 14 * s, -48, 2.45f, night);
+        }
+        text.jp(U"F7  初期化    F9  戻る", 0, -58.5f, 2.1f, lilac);
+    }
+    // PC-only status is appended after both XR layers have been released.
+    void pcStatus(const std::string& status, const std::string& layers) {
+        if (mode != Menu || help)
+            return;
+        bool live = status == "MN1 LIVE" || status == "MN1 TRACKED";
+        if (diagnostic) {
+            topText.jp(U"PC  平面表示", 0, 62, 2.2, white);
+            topText.label(status, 0, -42.5f, 2.7f, live ? mint : gold);
+            if (live && !layers.empty())
+                topText.label(layers, 0, -53, 2.35, layers.find("OK") != std::string::npos ? mint : gold);
+            if (live)
+                topText.jp(U"立体は本体を確認", 0, -48, 2.2, white);
+            else if (status == "NO RUNTIME")
+                topText.jp(U"ランタイム未検出", 0, -48, 2.2, white);
+            else if (status == "XR HELD")
+                topText.jp(U"顔の位置と機種を確認", 0, -48, 2.2, white);
+            else if (status == "XR WAIT")
+                topText.jp(U"ランタイムの開始待ち", 0, -48, 2.2, white);
+            else
+                topText.jp(U"接続設定を確認", 0, -48, 2.2, white);
+        } else {
+            overlay.pill({0, -65, 0}, 59, 3.9f, rgba(night, .94));
+            topText.label("PC 2D   /   " + status + "   /   F1  XR    F9  3D", 0, -65, 1.9, white);
+        }
     }
     void make(Avatar& dancer, float time) {
-        auto& g = game;
-        auto& song = songs[g.id];
-        Color accent = song.accent;
-        float beat = mode == Playing ? float(g.beat) : time * song.bpm / 60;
-        float pulse = .5f + .5f * cosf(beat * circleRad);
-        dancer.pose(beat, g.id);
-        back.vertices.clear();
-        front.vertices.clear();
-        text.vertices.clear();
-        overlay.vertices.clear();
-        topText.vertices.clear();
-        lights.vertices.clear();
-        glow.vertices.clear();
+        beat = studio ? .7f : mode == Playing ? float(game.beat) : time * songs[game.id].bpm / 60;
+        pulse = .5f + .5f * cosf(beat * circleRad);
+        if (!diagnostic && !help)
+            dancer.pose(beat, studio ? 0 : game.id, placement);
+        layout(dancer, false);
+    }
+    // Called once per screen shape. An entire OpenXR pair shares the same
+    // layout and skinning results, including the contact shadows.
+    void layout(const Avatar& dancer, bool landscape) {
+        wide = landscape;
+        for (auto batch : {&back, &lights, &deck, &front, &text, &overlay, &topText, &glow, &road, &accents,
+                           &targets, &bars})
+            batch->vertices.clear();
+        lift = 0;
         if (diagnostic) {
             text.label("DEPTH CHECK", 0, 51, 4);
-            text.label("F1  /  RETURN", 0, -55, 2.2);
+            text.label("F1   BACK     R   RETRY     F10   LOG", 0, -58, 2.5f);
+            text.jp(U"手前", 0, 35, 2.5f, pink);
+            text.jp(U"奥", 0, -35, 2.5f, mint);
             int i = -1;
             for (auto c : {mint, white, pink}) {
                 back.ring({0, i * 23, i * 6}, 8, 1, rgba(c));
@@ -53,390 +304,75 @@ struct Stage {
             }
             return;
         }
+        auditorium(songs[game.id].accent, mode == Playing);
         if (help) {
             instructions();
             return;
         }
-        back.box({0, 0, -54}, 100, 180, rgba(0x170e40));
-        for (int k = 0; k < 8; k++)
-            back.ring({0, 11, -46}, 45 - k * 3, 45 - k * 3, rgba(0x983cf8, .115));
-        for (int s : {-1, 1}) {
-            for (int k = 0; k < 4; k++) {
-                vec3 p(s * (15 + 6 * k), -19, -27), q(s * (k * 14 - 20), 76, -34);
-                back.quad(p - X, p + X, q + X * 4.f, q - X * 4.f, rgba(k % 2 ? mint : pink, .1));
-            }
-        }
-        for (int k = 0; k < 78; k++) {
-            vec3 p((k * 23 % 79) - 39, fmodf(k * 33 + time * 2, 146) - 72, -31 + k % 11);
-            sparkle(back, p, k % 7 == 0 ? 1.f : .34f, k % 3 ? white : accent);
-        }
-        for (int k = 0; k < 3; k++)
-            back.ring({0, 11, -25}, 24 + k * 2 + pulse, .4f + k * .15f, rgba(k == 1 ? mint : pink, .8));
-        for (int k = 0; k < 36; k++) {
-            float a = k * circleRad / 36 + time * .18f;
-            vec3 p = vec3(0, 11, -23) + vec3(cosf(a), sinf(a), 0) * (30 + pulse);
-            back.ring(p, 1, 1, rgba(k % 2 ? white : accent), 4, a);
-        }
-        for (int k = -21; k <= 21; k++) {
-            float h = 4 + std::abs(k) * .44f + 5 * sinf(beat * 3 + k * 5);
-            for (int j = 0; j < h; j++)
-                back.box({k * 1.95f, -20 + j * 1.2f, -21}, 1.4, .85, rgba(j > 10 ? pink : mint, .58));
-        }
-        back.box({0, -46, -33}, 100, 54, rgba(0x251447));
-        for (int i = -9; i < 10; i++) {
-            vec3 p(i * 4, -19, -32), q(i * 13, -73, 0);
-            back.quad(p, p + .14f * X, q + .14f * X, q, rgba(0x754bbf));
-        }
-        for (int i = 0; i < 10; i++)
-            back.box({0, -20.f - i * i * .8f, -19.f + i * 2}, 86, .16, rgba(0x754bbf));
-        // Circular podium in the stand's horizontal plane.
-        for (int j = 0; j <= 4; j++) {
-            float radius = 24 - j * 1.6f;
-            auto at = [&](int k, float r) {
-                float a = circleRad * k / 80;
-                return vec3(r * cosf(a), footY - .6f - .423f * r * sinf(a), footZ + .906f * r * sinf(a));
-            };
-            for (int k = 0; k < 80; k++) {
-                float inner = j ? radius - .46f : 0;
-                back.quad(at(k, radius), at(k + 1, radius), at(k + 1, inner), at(k, inner),
-                          rgba(!j       ? 0x40217c
-                               : j == 1 ? mint
-                               : j == 2 ? accent
-                                        : 0x9563ed));
-            }
-        }
-        back.ring({0, footY, footZ + .5f}, 10, 10, rgba(dark, .7), 36, 0, .23);
-        if (mode == Menu) {
-            text.label("M N 1   /   R H Y T H M", 0, 63, 1.65, mint);
-            text.label("ORBIT", 0, 54, 9, pink, 0, .24);
-            text.label("ORBIT", 0, 55, 9, white, 0, .24);
-            ribbon(45, 23, 6, pink);
-            text.label("P O P", 0, 45, 3.8, white, 0, .18);
-            ribbon(-36, 61, 18, 0x100c30, .07);
-            text.label("TRACK " + std::to_string(g.id + 1) + " / 10", 0, -31, 1.9, accent);
-            text.label(song.title, 0, -36, 3.6, white);
-            text.label(std::to_string(song.bpm) + " BPM", -12, -41.5f, 1.85, mint);
-            text.label("BEST " + std::to_string(records[g.id]), 10, -41.5f, 1.85, gold);
-            for (int i : {-1, 1})
-                text.label(i < 0 ? "<" : ">", i * 26, -36, 4, accent);
-            for (int i = 0; i < 10; i++)
-                front.box({(i - 4.5f) * 4, -47, 0}, 3, i == g.id ? 1.3f : .55f,
-                          rgba(i == g.id ? accent : 0x9978bc));
-            ribbon(-54, 44, 7.5, mint);
-            text.label(pad ? "A   PLAY" : "ENTER   PLAY", 0, -54, 2.9, dark, 0, .14);
-            text.label(std::string(pad ? "Y" : "V") + "  /  " +
-                           (model ? "VRM " + std::to_string(model) : "LUMI"),
-                       -13, -62, 1.95, white);
-            text.label(pad ? "X  /  HELP" : "F2  /  HELP", 12, -62, 1.95, white);
-        } else if (mode == Result) {
-            ribbon(-37, 62, 27, dark, .06);
-            text.label(g.hp ? "STAGE CLEAR" : "STAGE FAILED", 0, -28, 3.9, g.hp ? mint : pink);
-            text.label(std::to_string(g.score) + " PTS", 0, -35, 4, gold);
-            text.label("BEST " + std::to_string(g.best) + "   LEAN " + std::to_string(g.bonus), 0, -41, 1.9);
-            const char* names[] = {"PERFECT", "GREAT", "GOOD", "FAIL"};
-            for (int i = 0; i < 4; i++)
-                text.label(std::string(names[i]) + " " + std::to_string(g.counts[i]), (i - 1.5f) * 15, -46,
-                           1.55, lanes[i]);
-            ribbon(-57, 48, 8, pink);
-            text.label(pad ? "A  /  TRACKS" : "ENTER  /  TRACKS", 0, -57, 2.4);
-        } else {
-            play();
-            if (paused) {
-                overlay.box({0, 0, 0}, 70, 140, rgba(0x100b2d, .79));
-                topText.label("PAUSED", 0, 10, 6, gold);
-                topText.label(pad ? "START   RESUME" : "P   RESUME", 0, 0, 2.8);
-                topText.label(pad ? "BACK   TRACKS" : "ESC   TRACKS", 0, -7, 2.4, mint);
-            }
-        }
-    }
-    void instructions() {
-        back.box({0, 0, -10}, 74, 142, rgba(0x1c103c));
-        text.label("HOW TO PLAY", 0, 58, 4.4, mint, 0, .16);
-        text.label("HIT ON THE KEYS", 0, 48, 2.25);
-        for (int i = 0; i < 4; i++) {
-            float x = (i - 1.5f) * 14;
-            front.box({x, 39, 1}, 11, 10, rgba(lanes[i]));
-            text.label(std::string(1, (pad ? "XAYB" : "DFJK")[i]), x, 39, 4, dark, 1);
-        }
-        text.label("PERFECT   45 MS   1000", 0, 26, 2.45, gold);
-        text.label("GREAT     90 MS    600", 0, 20, 2.45, mint);
-        text.label("GOOD     130 MS    300", 0, 14, 2.45);
-        text.label("FAIL     -10 HP", 0, 7, 2.45, pink);
-        front.box({0, 0, 0}, 48, .25, rgba(0x70548c));
-        text.label("LEAN LEFT OR RIGHT", 0, -7, 2.6, gold);
-        text.label("MOVE 18 MM ON CUE", 0, -13, 2.15);
-        text.label(pad ? "OR HOLD LB / RB" : "OR HOLD Q / E", 0, -18, 2.15);
-        text.label(pad ? "START   PAUSE" : "P   PAUSE", 0, -26, 2.2, mint);
-        text.label("TIMING OFFSET", 0, -36, 2.35);
-        text.label("<   " + std::to_string(offset) + " MS   >", 0, -43, 3, mint);
-        text.label("LATE? INCREASE OFFSET", 0, -49, 1.8);
-        ribbon(-59, 39, 7, pink);
-        text.label(pad ? "A  /  BACK" : "ENTER  /  BACK", 0, -59, 2.5);
-    }
-    // Lanes converge behind the podium. The note and the corresponding key
-    // share the exact same XYZ anchor when its scheduled beat arrives.
-    static vec3 path(int i, float t) { return {Flight::x(i, t), Flight::y(t), Flight::z(t)}; }
-    void rail(int i, float beat) {
-        vec3 a = path(i, 1), b = path(i, 0);
-        auto hue = lanes[i];
-        front.quad(a - X * 6.f, a + X * 6.f, b + X * 2.8f, b - X * 2.8f, rgba(0x120936, .72));
-        for (float s : {-1.f, 1.f}) {
-            front.quad(a + X * 6.f * s, a + X * 6.23f * s, b + X * 2.95f * s, b + X * 2.8f * s,
-                       rgba(hue, .67));
-        }
-        for (int k = 0; k < 3; k++) {
-            float t = (k + beat - floorf(beat)) / 3;
-            front.box(path(i, t), 5 + 7 * t, .22, rgba(hue, .52));
-        }
-    }
-    void keycap(int i, char key, bool covered) {
-        auto hit = game.hits[i];
-        float down = std::max(0.f, 1.f - float(game.seconds(game.beat - hit.beat)) / .135f);
-        vec3 p = path(i, 1) - vec3(0, 1.75f, 2.4f) * down;
-        auto hue = lanes[i];
-        // Eight bevel faces, a lit top and a recessed front wall.
-        const vec2 outline[] = {{-5, -5.8f}, {5, -5.8f}, {6.4f, -4.4f}, {6.4f, 4.4f},
-                                {5, 5.8f},   {-5, 5.8f}, {-6.4f, 4.4f}, {-6.4f, -4.4f}};
-        auto point = [&](int j, float scale, bool base = false) {
-            vec2 q = outline[j % 8] * scale;
-            vec3 local(q.x, q.y, -q.y * .105f);
-            return base ? path(i, 1) + local - vec3(0, 2.6f, 3) : p + local;
-        };
-        vec4 cap = mix(rgba(0x201535), rgba(hit.grade == 3 ? 0xff366b : hue), down * .78f);
-        for (int k = 0; k < 8; k++) {
-            front.quad(point(k, 1.09, true), point(k + 1, 1.09, true), point(k + 1, 1), point(k, 1),
-                       mix(rgba(dark), rgba(hue), k == 0 ? .56f : .34f));
-        }
-        for (int k = 0; k < 8; k++) {
-            front.tri(p, point(k, 1), point(k + 1, 1), rgba(hue));
-            front.tri(p, point(k, .88), point(k + 1, .88), cap);
-        }
-        front.box(p - Y * 4.1f + Z * .5f, 3, .37, rgba(hue, .94));
-        if (!covered)
-            text.label(std::string(1, key), p.x, p.y + .24f, 4.45, down > .4 ? white : hue, p.z + .12f);
-    }
-    void note(int i, char key, float t) {
-        vec3 p = path(i, t);
-        float r = 1.97f + 2.9f * t;
-        auto hue = lanes[i];
-        vec3 q = path(i, std::max(0.f, t - .18f));
-        front.quad(q - X * r * .4f, q + X * r * .4f, p + X * r * .85f, p - X * r * .85f, rgba(hue, .35));
-        front.ring(p, r * 1.14f, r * .26f, rgba(hue, .22));
-        front.ring(p - Y * .54f - Z * .85f, r, r, rgba(dark));
-        front.ring(p, r, r, rgba(hue));
-        front.ring(p, r, .39, rgba(white));
-        text.label(std::string(1, key), p.x, p.y, r * .85f, dark, p.z + .06f);
-    }
-    void star(Batch& batch, vec3 p, float size, float a, Color color) {
-        auto at = [&](int j, float r) {
-            float angle = a + circleRad * j / 10;
-            return p + r * vec3(cosf(angle), sinf(angle), .4f * cosf(angle));
-        };
-        for (int j = 0; j < 10; j++) {
-            auto b = at(j, (j % 2 ? .43f : 1) * size);
-            auto c = at(j + 1, (j % 2 ? 1 : .43f) * size);
-            batch.tri(p + Z * size * .4f, b, c, j % 2 ? rgba(color) : mix(rgba(color), rgba(white), .42f));
-        }
-    }
-    void fireworks() {
-        float beat = float(game.beat);
-        float age = beat - float(std::max(game.flash, game.fever));
-        bool festival = age < 4;
-        // A spinning star tunnel recedes behind the idol on combo milestones.
-        if (festival) {
-            float t = age / 4, end = std::min(1.f, 4 * (1 - t));
-            for (int j = 0; j < 32; j++) {
-                vec3 p(0, 9, -22);
-                float a = j * circleRad / 32 + .52f * age;
-                vec3 axis(cosf(a), sinf(a), 0);
-                vec3 width(-sinf(a), cosf(a), 0);
-                auto c = lanes[j % 4];
-                lights.tri(p + axis * 8.f, p + axis * 54.f + width * 3.f, p + axis * 54.f - width * 3.f,
-                           rgba(c, .54f * end));
-                float r = 7 + 35 * fmodf(t * 2 + j * .618f, 1.f);
-                lights.ring(p + axis * r, 2, .47f, rgba(c, end), 4, -a);
-            }
-            for (int j = 0; j < 4; j++) {
-                float f = fmodf(t * 2 + j * .25f, 1.f);
-                vec3 p(0, 9, -28 + 16 * f);
-                lights.ring(p, 6 + 32 * f, .55f, rgba(lanes[j], (1 - f) * end), 64);
-            }
-            // Two ribbons cross the front of the podium. Only the sides
-            // carry confetti, keeping the dancer's face and note lane clear.
-            for (int side : {-1, 1}) {
-                for (int j = 0; j < 28; j++) {
-                    float f = fmodf(t + j * .618f, 1.f);
-                    float angle = j * 7.33f + age * 3;
-                    float x = side * (20 + 10 * sinf(angle * .5f) * sinf(angle * .5f));
-                    vec3 pos(x, 44 - 76 * f, -19 + 43 * f);
-                    auto c = lanes[j % 4];
-                    if (j % 3 == 0) {
-                        star(front, pos, 2.4f * end, angle, c);
-                        glow.ring(pos, 3.2f * end, 3.2f * end, rgba(c, .24f), 8);
-                    } else {
-                        vec3 a(1.16f * cosf(angle), 1.16f * sinf(angle), .7f);
-                        vec3 b(-.55f * sinf(angle), .55f * cosf(angle), -.5f);
-                        front.quad(pos - a * end, pos + b * end, pos + a * end, pos - b * end, rgba(c, end));
-                    }
-                }
-                auto orbit = [&](float a) {
-                    return vec3(27 * cosf(a), -15 + 6 * sinf(2 * a + age * 3), -4 + 23 * sinf(a));
-                };
-                for (int j = 0; j < 55; j++) {
-                    float a = side * circleRad / 4 + age * 2.3f - j * .036f;
-                    auto& batch = sinf(a) > .2 ? glow : lights;
-                    float r = (1 - j / 55.f) * 1.5f * end;
-                    auto p = orbit(a), q = orbit(a - .037f);
-                    if (j == 0)
-                        sparkle(batch, p, 3 * end, white);
-                    batch.quad(p - Y * r, q - Y * r, q + Y * r, p + Y * r,
-                               rgba(side > 0 ? mint : pink, end * .86f));
-                }
-            }
-        }
-        for (int i = 0; i < 4; i++) {
-            auto hit = game.hits[i];
-            if (hit.grade != 0)
-                continue;
-            float t = float(game.seconds(beat - hit.beat)) / .64f;
-            if (t >= 1)
-                continue;
-            // Parabolic sparks and a pair of luminous shockwaves spread
-            // behind the dancer for each Perfect.
-            vec3 center(i < 2 ? -19 : 19, 13 + i % 2 * 10, -29);
-            Color c = lanes[i];
-            for (int j = 0; j < 22; j++) {
-                float a = j * circleRad / 22 + float(hit.beat);
-                vec3 v(cosf(a), sinf(a), .37f);
-                auto p = center + v * ((j % 2 ? 25 : 17) * t) - Y * (6 * t * t);
-                vec3 width = vec3(-sinf(a), cosf(a), 0) * .8f * (1 - t);
-                lights.tri(p - width, p + width, p - v * (7 * (1 - t)), rgba(c, .92f - t * .8f));
-                if (j % 2 == 0)
-                    sparkle(lights, p, 1.4f * (1 - t), white);
-            }
-            lights.ring(center, 20 * t, 1.4f * (1 - t), rgba(c, 1 - t));
-            lights.ring(center, 22 * t, .4f * (1 - t), rgba(white, 1 - t));
-        }
-    }
-    void burst(int i) {
-        auto hit = game.hits[i];
-        float t = game.seconds(game.beat - hit.beat) * 1.8f;
-        if (t >= 1 || hit.grade == 3)
-            return;
-        vec3 p = path(i, 1);
-        auto c = lanes[i];
-        bool perfect = hit.grade == 0;
-        front.ring(p + Z * 3.f * t, 6 + 6 * t, 1.1f - t, rgba(c, 1 - t), 8);
-        if (perfect) {
-            for (int j = 0; j < 3; j++) {
-                float r = 6 + t * (8 + j * 4);
-                glow.ring(p + Z * 2.f * t, r, .65f, rgba(c, .85f * (1 - t)), 48, 0, .78f);
-                glow.ring(p + Z * 2.f * t, r, 2, rgba(white, .14f * (1 - t)), 48, 0, .78f);
-            }
-            for (int j = 0; j < 9; j++) {
-                float a = .29f + 2.56f * j / 8;
-                vec3 d(cosf(a), sinf(a), sinf(a) * .55f);
-                float r = 7 + 21 * t;
-                vec3 offset = vec3(-sinf(a), cosf(a), 0) * 1.25f * (1 - t);
-                glow.tri(p + d * 4.f - offset, p + d * 4.f + offset, p + d * r, rgba(c, (1 - t) * .62f));
-            }
-        }
-        // Accelerate out from the keyboard towards the viewer, with the
-        // fastest sparks rising furthest to stay inside the front clip plane.
-        for (int k = 0; k < 18 - hit.grade * 4; k++) {
-            float a = k * 2.4f;
-            float h = perfect ? 26 + 22 * sinf(a) : 20 + 16 * sinf(a);
-            vec3 d(cosf(a) * 14 - i * 4 + 6, h, 1 + h * .48f);
-            vec3 pos = p + d * t - Y * 7.f * t * t;
-            auto color = k % 3 ? c : white;
-            vec3 tail = pos - d * .09f;
-            front.tri(pos + X * .32f, pos - X * .32f, tail, rgba(color, .8f - t * .75f));
-            sparkle(front, pos, (perfect ? 2.1f : 1.55f) * (1 - t), color);
-            glow.ring(pos, 3.f * (1 - t), 3.f * (1 - t), rgba(c, .24), 10);
-            if (perfect && k % 3 == 0)
-                star(front, pos, 2.4f * (1 - t), a + t * 5, gold);
-        }
-    }
-    void play() {
-        auto& g = game;
-        fireworks();
-        front.box({0, 58, 0}, 70, 20, rgba(dark, .96));
-        text.label(songs[g.id].title, -14, 62, 2.4);
-        text.label(std::to_string(g.score), 18, 62, 3.7, gold);
-        text.label("HP", -28, 55, 2, mint);
-        for (int k = 0; k < 20; k++)
-            front.box({-23 + 2.7f * k, 55, 0}, 2.25, 2.6,
-                      rgba(k * 5 < g.hp ? (g.hp <= 30 ? pink : mint) : 0x554375));
-        float w = 65 * g.beat / endBeat;
-        front.box({w / 2 - 32.5f, 49, 0}, w, .52, rgba(pink));
-        if (g.beat - g.flash < 1.8) {
-            text.label("LEAN +1500", 0, 44, 3, gold);
-            for (int k = 0; k < 14; k++) {
-                float t = (g.beat - g.flash) / 1.8f, a = k * 2.4f;
-                sparkle(front, {(20 + 10 * t) * cosf(a), 9 + (19 + 8 * t) * sinf(a), -6 + 31 * t},
-                        2 * (1 - t), gold);
-            }
-        } else if (g.beat < 3.8) {
-            text.label("READY  " + std::to_string(4 - int(g.beat)), 0, 44, 3.5, mint);
-        } else {
-            if (g.combo)
-                text.label(std::to_string(g.combo) + " COMBO", 15, 44, 2.6, white);
-            if (g.grade >= 0 && g.seconds(g.beat - g.last) < .48) {
-                const char* name[] = {"PERFECT", "GREAT", "GOOD", "FAIL"};
-                Color c = g.grade == 3 ? pink : g.grade == 0 ? gold : mint;
-                text.label(name[g.grade], -14, 44, 3.45, c, 0, .15);
-            }
-        }
-        const char* keys = pad ? "XAYB" : "DFJK";
-        bool covered[4]{};
-        for (auto& n : g.notes)
-            if (!n.done && Flight::fraction(g.beat, n.beat) > .827f)
-                covered[n.lane] = true;
-        for (int i = 0; i < 4; i++)
-            rail(i, float(g.beat));
-        front.box({0, -53, -2}, 64, 16, rgba(0x100a26));
-        for (int i = 0; i < 4; i++)
-            keycap(i, keys[i], covered[i]);
-        for (auto it = g.notes.rbegin(); it != g.notes.rend(); ++it) {
-            float t = Flight::fraction(g.beat, it->beat);
-            if (t >= 0 && !it->done)
-                note(it->lane, keys[it->lane], t);
-        }
-        for (int i = 0; i < 4; i++)
-            burst(i);
-        if (g.gate < 100 && g.gate - g.beat < 3.5) {
-            bool left = g.side < 0;
-            float x = left ? -17 : 17;
-            front.box({x, -63.8f, 0}, 28, 5, rgba(gold));
-            text.label(left ? "< LEAN LEFT" : "LEAN RIGHT >", x, -63.8f, 2.3, dark);
-            front.box({-x, -64, 0}, 24, .6, rgba(white));
-            front.box({-x + g.side * 9, -64, 0}, 4, 3, rgba(gold));
-            front.ring({-x + std::clamp(lean * .5f, -10.f, 10.f), -64, 0}, 1.5, 1.5, rgba(mint));
+        if (mode == Playing)
+            lift = (wide ? 18.2f : 10.7f) - (placement.size == 1 ? 5.75f : 0.f);
+        podium(dancer, placement, mode == Playing);
+        if (mode == Playing) {
+            float since = beat - game.fever;
+            if (since < 3.f)
+                flourish(since, 1.f - smoothstep(1.f, 3.f, since));
         } else
-            text.label(tracked ? "MN1   /   HEAD TRACKING"
-                       : pad   ? "LB / RB   LEAN"
-                               : "Q / E   LEAN",
-                       0, -64, 1.85);
+            flourish(beat * .47f, .86f);
+        if (studio)
+            studioCard();
+        else if (mode == Menu)
+            menuCard();
+        else if (mode == Result)
+            resultCard();
+        else {
+            highway(game, pad);
+            playStats();
+            if (paused) {
+                overlay.box({0, 0, 0}, half() * 2, 140, rgba(0x070819, .73f));
+                overlay.pill({0, 0, 0}, 57, 34, rgba(iris), 3);
+                overlay.pill({0, 0, 0}, 56.5f, 33.5f, rgba(night), 3);
+                topText.jp(U"一時停止", 0, 9, 4.5f, snow);
+                topText.label(pad ? "START   RESUME" : "P   RESUME", 0, 0, 2.8, ice);
+                topText.label(pad ? "BACK   TRACKS" : "ESC   TRACKS", 0, -7, 2.4, lilac);
+            }
+        }
     }
-    void render(Avatar& dancer, mat4 panel) {
-        renderer.begin(panel);
+    void render(Avatar& dancer, mat4 panel, int eyeIndex = -1) {
+        renderer.begin(panel, placement.frontLimit());
         renderer.draw(back);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-        renderer.draw(lights);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        auto add = [&](const Batch& b) {
+            glBlendFuncSeparate(GL_ONE_MINUS_DST_COLOR, GL_ONE, GL_ZERO, GL_ONE);
+            renderer.draw(b, false, true);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        };
+        add(lights);
+        renderer.draw(road);
+        add(accents);
+        renderer.draw(targets);
+        renderer.draw(bars);
+        // The translucent podium stays above the distant end of the runway.
+        renderer.draw(deck);
         if (!diagnostic && !help) {
             glEnable(GL_DEPTH_TEST);
+            renderer.projection(panel * shift(Y * lift));
             for (auto& p : dancer.parts)
-                renderer.draw(p.batch);
+                renderer.draw(p.batch, model < 2);
+            renderer.projection(panel);
             glDisable(GL_DEPTH_TEST);
         }
         renderer.draw(front);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-        renderer.draw(glow);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        add(glow);
         renderer.draw(text);
         renderer.draw(overlay);
         renderer.draw(topText);
+        if (diagnostic && eyeIndex >= 0) {
+            eyeLetters.vertices.clear();
+            eyeLetters.label(eyeIndex ? "R" : "L", eyeIndex ? 23 : -23, 45, 3.6, white);
+            renderer.draw(eyeLetters);
+        }
+        glDisable(GL_BLEND);
+        glBindVertexArray(0);
+        glUseProgram(0);
         glDisable(GL_CLIP_DISTANCE0);
         glDisable(GL_CLIP_DISTANCE1);
     }

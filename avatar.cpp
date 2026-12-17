@@ -87,10 +87,15 @@ void Avatar::parse(std::filesystem::path path) {
         check(joint >= 0 && size_t(joint) < nodes.size());
         bones[legacy ? it->at("bone").get<std::string>() : it.key()] = joint;
     }
-    for (auto name : {"hips", "head", "leftUpperArm", "rightUpperArm", "leftFoot", "rightFoot"})
+    for (auto name : {"hips", "head", "leftUpperArm", "rightUpperArm", "leftUpperLeg", "rightUpperLeg",
+                      "leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot"})
         check(bones.count(name) != 0);
     for (size_t i = 0; i < list.size(); i++) {
         auto& n = list.at(i);
+        // Optional secondary joints on the bundled VRM, outside the humanoid rig.
+        auto name = n.value("name", std::string{});
+        if (name == "Orbit.leftCurl" || name == "Orbit.rightCurl" || name == "Orbit.skirt")
+            bones[name] = int(i);
         auto& m = nodes[i].local;
         if (n.contains("matrix"))
             m = make_mat4(n.at("matrix").get<std::array<float, 16>>().data());
@@ -176,8 +181,21 @@ void Avatar::parse(std::filesystem::path path) {
                 w = access(a.at("WEIGHTS_0"));
             }
             vec4 color(1);
+            bool expressions = false;
             if (prim.contains("material")) {
                 auto& material = doc.at("materials").at(prim.at("material").get<int>());
+                const auto name = material.value("name", std::string{});
+                expressions = name == "Orbit.Lumi.Expressions" || name == "Orbit.Melo.Expressions";
+                if (name == "Orbit.Melo.Expressions")
+                    melo = true;
+                if (expressions)
+                    b.surface = Surface::Face;
+                else if (name == "Orbit.Hair")
+                    b.surface = Surface::Hair;
+                else if (name == "Orbit.Skin")
+                    b.surface = Surface::Skin;
+                else if (name == "Orbit.Metal")
+                    b.surface = Surface::Metal;
                 auto m = material.value("pbrMetallicRoughness", J::object());
                 color = make_vec4(m.value("baseColorFactor", std::array<float, 4>{1, 1, 1, 1}).data());
                 if (m.contains("baseColorTexture")) {
@@ -225,6 +243,8 @@ void Avatar::parse(std::filesystem::path path) {
                 remap[k] = unsigned(part.points.size());
                 part.points.push_back(p);
                 b.vertices.push_back({{}, {}, uv.p ? vec2(uv(k), uv(k, 1)) : vec2(0), color});
+                if (expressions)
+                    part.expressionUV.push_back(b.vertices.back().uv);
                 return remap[k];
             };
             Access idx{};
@@ -292,51 +312,210 @@ void Avatar::deform(const mat4& stage) {
     }
 }
 
-void Avatar::pose(float beat, int song) {
-    float phase = beat * circleRad;
-    float bounce = .5f - .5f * cosf(phase);
-    float swing = sinf(.5f * phase), sway = sinf(.25f * phase);
-    int phrase = int(beat / 8);
-    int move = (phrase * (song % 2 ? 3 : 1) + song) % 5;
-    int next = (move + (song % 2 ? 3 : 1)) % 5;
-    float t = smoothstep(7.f, 8.f, beat - 8.f * phrase);
+namespace {
+// All targets are absolute beat functions. Rendering a paused frame, seeking
+// the audio clock or requesting another eye cannot integrate motion twice.
+struct Step {
+    std::string side;
+    vec3 thigh, shin, pivot, goal;
+    float lift, crossStep;
+};
+
+mat4 aim(vec3 from, vec3 to) {
+    const vec3 a = normalize(from), b = normalize(to);
+    float w = 1.f + dot(a, b);
+    return w < .00001f ? rot(circleRad / 2, X) : mat4_cast(normalize(quat(w, cross(a, b))));
+}
+
+// Reach the planted foot by swinging the thigh and bending the knee towards
+// the audience. Align the ankle independently to keep the sole horizontal.
+std::array<mat4, 2> solve(const Step& leg, vec3 offset) {
+    vec3 d = leg.goal - leg.pivot - offset;
+    float span = length(d), a = length(leg.thigh), b = length(leg.shin);
+    if (span < .00001f || a < .00001f || b < .00001f)
+        return {mat4(1), mat4(1)};
+    vec3 axis = d / span;
+    float u = clamp((a * a - b * b + span * span) / (2 * span), -a, a);
+    vec3 forward = std::abs(axis.z) > .99f ? Y : Z;
+    forward = mix(forward, vec3(1, 0, 1), leg.crossStep);
+    vec3 bend = normalize(forward - dot(forward, axis) * axis);
+    vec3 knee = axis * u + bend * sqrtf(std::max(0.f, a * a - u * u));
+    return {aim(leg.thigh, knee), aim(leg.shin, d - knee)};
+}
+} // namespace
+
+void Avatar::pose(float beat, int song, Placement placement) {
+    beat = std::max(0.f, beat);
+    const float phase = beat * circleRad;
+    const float pulse = .5f - .5f * cosf(phase);
+    const float swing = sinf(.5f * phase), sway = sinf(.25f * phase);
+    const float opening = 1.f - smoothstep(1.f, 2.3f, beat);
+    const float bar = std::fmod(beat, 4.f);
+    // Four beats per bar, including the count-in and final cadence.
+    enum Move { Wave, Reach, Pump, Fold, Sweep, Cheer, March, Spark };
+    static constexpr Move sequence[] = {Wave,  Reach, Fold,  Pump,  Cheer, Sweep, Reach, March, Spark,
+                                        Fold,  Wave,  March, Pump,  Sweep, Cheer, Fold,  Spark, Pump,
+                                        Reach, March, Cheer, Sweep, Spark, Wave,  Pump,  Cheer};
+    int measure = int(beat / 4) % 26;
+    int stride = song % 2 ? 7 : 1;
+    auto cue = [&](int n) { return sequence[(n * stride + song * 5) % 26]; };
+    Move current = cue(measure), next = cue(measure + 1);
+    float transition = smoothstep(3.1f, 4.f, bar);
+    auto weight = [&](Move m) { return mix(float(current == m), float(next == m), transition); };
+    float wave = weight(Wave);
+    float drive = weight(Pump) + weight(March);
+    float turn = weight(Sweep) + weight(Reach);
+    float stepPulse = sinf(.5f * phase - .36f);
+    float roll = mix(stepPulse, swing, opening);
     auto set = [&](const std::string& name, const mat4& m) {
         auto it = bones.find(name);
         if (it == bones.end())
             return;
         auto& n = nodes[it->second];
-        // Convert choreography from the stage's axes into this bone's bind axes.
         n.motion = n.inverseBasis * m * n.basis;
     };
-    set("hips", rot(.19f * sway, Y) * rot(.065f * swing, Z));
-    set("spine", rot(-.12f * swing, Z) * rot(.18f * cosf(phase / 2), Y) * rot(.08f * bounce, X));
-    set("head", rot(-.22f + .1f * sinf(phase), X) * rot(-.16f * sway, Z) * rot(-.13f * sway, Y));
+    // Keep the studio greeting and vary expression timing between phrases.
+    // Melo greets the audience with an extended index finger and a back kick.
+    // Enter and release on the beat, without freezing the secondary motion.
+    float phrase = std::fmod(beat, 16.f);
+    float pose = melo ? 1.f - smoothstep(1.05f, 2.f, phrase) + smoothstep(15.25f, 16.f, phrase) : 0.f;
+    bool wink = pose > .68f || (bar > 3.28f && (measure & 1));
+    bool happy = bar > 3.52f && bar < 3.92f && !(measure & 1);
+    int frame = wink ? 3 : happy ? 2 : (measure & 1) || wave > .6f || pulse > .82f ? 1 : 0;
+    vec2 tile = vec2(frame % 2, frame / 2) * .5f;
+    for (auto& part : parts)
+        for (size_t k = 0; k < part.expressionUV.size(); ++k)
+            part.batch.vertices[k].uv = part.expressionUV[k] + tile;
+
+    float accent = 1.f - opening;
+    float twist = .27f * sway + accent * (.23f * turn * sway + .11f * roll);
+    twist = mix(twist, .32f, pose);
+    mat4 pelvis = rot(twist, Y) * rot(mix(.065f * roll, -.223f, pose), Z);
+    set("hips", pelvis);
+    // Pitch from the waist to bring the face ahead of the voluminous curls.
+    // Counter-rotate the neck so that her eyes still meet the audience.
+    float tilt = melo ? (placement.percent() > 100 ? .105f : .145f) * (1.f - .67f * pose) : 0.f;
+    set("spine", rot(mix(-(.12f + .06f * turn) * roll, -.023f, pose), Z) *
+                     rot(mix(.18f * cosf(phase / 2) - .19f * turn * sway, -.06f, pose), Y) *
+                     rot(mix(.045f * pulse, .01f, pose) + tilt, X));
+    set("head", rot(mix(-.29f + .085f * sinf(phase), -.49f, pose) - tilt, X) *
+                    rot(mix(-.16f * sway + wave * .33f, .49f, pose), Z) *
+                    rot(mix(-.13f * sway - .09f * turn * sway, -.18f, pose), Y));
+    set("Orbit.skirt", rot(-.25f * sinf(.25f * phase - .65f) - .15f * turn * sway, Y) *
+                           rot(mix(.09f * swing + .07f * drive * cosf(.5f * phase), -.09f, pose), Z) *
+                           rot(-.255f * pose, X));
+
+    // Bind positions in common, forward-facing coordinates. This also works
+    // when a 0.x avatar has a 180 degree root or rotated local joint axes.
+    auto rest = [&](const std::string& name) {
+        vec4 p(0, 0, 0, 1);
+        for (int id = bones.at(name); id >= 0; id = nodes[id].parent)
+            p = nodes[id].local * p;
+        return mat3(facing) * (vec3(p) - center);
+    };
+    const vec3 hips = rest("hips");
+    std::array<Step, 2> legs;
+    float scaleMM = placement.height() / height;
+    float x = mix(-height * (.055f * stepPulse + .022f * turn * sway), -1.85f * swing / scaleMM, opening);
+    x = mix(x, -.047f * height, pose);
+    // Leave room for the nearer eye when a straight arm reaches the edge.
+    // The ankle goals stay on their original floor marks as the hips shift.
+    if (melo)
+        x *= mix(placement.percent() > 100 ? .25f : .72f, 1.f, pose);
+    vec3 travel(x, height, 0);
     for (int i : {-1, 1}) {
         std::string q = i == 1 ? "left" : "right";
         float s = float(i), step = std::max(0.f, s * swing);
-        // Arm elevation, forward reach, elbow angle, forearm turn.
-        auto arms = [&](int pattern) -> vec4 {
+        // Hair follows the change of direction a fraction of a beat late.
+        float lag = sinf(.25f * phase - .8f);
+        set("Orbit." + q + "Curl", rot(.13f * lag + .085f * s * pulse +
+                                           accent * (.09f * turn * lag + .035f * stepPulse - .25f * wave),
+                                       Z) *
+                                       rot(.12f * sinf(phase - .55f) + .12f * drive * cosf(phase * .5f), X));
+        // Arm elevation, reach, flexion and forearm turn.
+        auto arms = [&](Move pattern) -> vec4 {
             switch (pattern) {
-            case 0:
-                return {-.51f + .76f * s * sway, .27f + .2f * bounce, .35f + .5f * step, .45f};
-            case 1:
-                return {.37f + .4f * bounce, .14f, .35f + .32f * s * swing, .15f};
-            case 2:
-                return {-.94f + .37f * bounce, .28f, .66f + .34f * s * sway, .98f};
-            case 3:
-                return {.83f * s * cosf(phase / 4), .34f, .19f + .3f * step, .36f};
-            default:
-                return {-.69f + .41f * step, .03f + .69f * step, .11f + .8f * step, .72f};
+            case Wave:
+                if (s < 0)
+                    return {-.33f + .15f * sway, .23f, 1.94f + .16f * sinf(phase), .22f};
+                return {-.66f + .32f * sway, .28f, .22f + .24f * step, .40f};
+            case Reach:
+                return {.9f * s * cosf(phase / 4), .04f, .21f + .34f * step, .12f};
+            case Pump:
+                return {-.37f + .55f * step, .03f, 1.45f - .91f * step, .24f};
+            case Fold:
+                return {-1.05f + .12f * pulse, .34f, 2.34f + .16f * roll * s, .82f};
+            case Sweep:
+                return {-.55f + .52f * s * sway, .19f, .15f + .4f * step, .35f};
+            case Cheer:
+                return {.48f + .47f * pulse, -.12f, .33f + .2f * s * swing, .02f};
+            case March:
+                return {-.86f + .53f * step, .06f + .34f * step, .5f + .6f * step, .34f};
+            case Spark:
+                return {-.2f + .69f * s * sway, .03f, 1.1f + .74f * pulse, .17f};
             }
+            return {};
         };
-        auto arm = mix(arms(move), arms(next), t);
+        auto arm = mix(arms(current), arms(next), transition);
+        // Compensate for the torso twist on the near side of the turn.
+        arm.y += accent * std::min(0.f, .65f * s * twist);
+        arm = mix(arm, s > 0 ? vec4(1.23f, .08f, .07f, .02f) : vec4(-.754f, .04f, .21f, .12f), pose);
+        if (placement.percent() > 100) {
+            // Tuck wide reaches inside the panel, then lift the pointing hand
+            // in front of the curl as the arm turns up for the greeting.
+            float tuck = (.54f + .62f * pose * (1.f - pose)) * (1.f - smoothstep(.47f, 1.f, pose));
+            arm.y -= melo ? tuck : .34f;
+        }
         set(q + "UpperArm", rot(s * arm.x, Z) * rot(-s * arm.y, Y));
         set(q + "LowerArm", rot(s * arm.z, Z) * rot(-s * arm.w, Y));
-        set(q + "Hand", rot(s * .38f * cosf(phase), Z));
-        float knee = .26f * bounce + .8f * step;
-        set(q + "UpperLeg", rot(s * (.13f + .14f * step), Z) * rot(-.5f * knee - .2f * step, X));
-        set(q + "LowerLeg", rot(knee, X));
-        set(q + "Foot", rot(-.5f * knee + .32f * step, X));
+        set(q + "Hand", rot(s * mix(.38f * cosf(phase), (s > 0 ? -.3f : -.09f), pose), Z) *
+                            rot(.32f * drive * sinf(phase) * (1.f - pose), X));
+
+        Step& leg = legs[i == 1 ? 0 : 1];
+        leg.side = q;
+        leg.crossStep = s < 0 ? pose : 0.f;
+        vec3 upper = rest(q + "UpperLeg"), knee = rest(q + "LowerLeg"), foot = rest(q + "Foot");
+        leg.pivot = hips + mat3(pelvis) * (upper - hips);
+        leg.thigh = knee - upper;
+        leg.shin = foot - knee;
+        // Only one shoe moves at a time. Between plants each foot travels a
+        // smooth arc from its previous mark to the next, and stays there.
+        float count = .5f * (beat + (i < 0 ? 1.f : 0.f));
+        int number = int(count);
+        float stepTime = std::min(1.f, 2.f * (count - number));
+        float lift = sinf(.5f * stepTime * circleRad);
+        leg.lift = lift * lift;
+        auto mark = [&](int beatIndex) {
+            static constexpr vec2 marks[] = {{.08f, 0},  {.115f, 0},     {.052f, -.025f}, {.09f, 0},
+                                             {.054f, 0}, {.094f, .032f}, {.06f, 0},       {.13f, -.02f}};
+            return marks[(beatIndex + (i < 0 ? 4 : 0) + song) % 8];
+        };
+        vec2 p = mix(mark(number), mark(number + 1), smoothstep(0.f, 1.f, stepTime));
+        leg.goal =
+            vec3(s * (p.x - .038f * turn * leg.lift) * height,
+                 foot.y + height * leg.lift * (.054f + .062f * drive - .012f * turn),
+                 height * (p.y + leg.lift * (-.038f - .062f * drive - .101f * turn - .098f * weight(Cheer))));
+        vec3 kick = s < 0 ? vec3(-.203f, .199f, -.03f) : vec3(-.08f, 0, 0);
+        leg.goal = mix(leg.goal, Y * foot.y + height * kick, pose);
+        leg.lift = mix(leg.lift, s < 0 ? 1.f : 0.f, pose);
+        float radius = length(leg.thigh) + length(leg.shin);
+        vec3 d = leg.goal - leg.pivot;
+        float extension = sqrtf(std::max(0.f, radius * radius - (d.x - x) * (d.x - x) - d.z * d.z));
+        travel.y = std::min(travel.y, d.y + extension);
+    }
+    // Bend both knees into the downbeat and rise on the upbeat.
+    travel.y -= (.005f + .028f * (1.f - pulse)) * height;
+    for (auto& leg : legs) {
+        float s = leg.side == "left" ? 1.f : -1.f;
+        auto [thigh, shin] = solve(leg, travel);
+        mat4 shoe = rot(.09f * s, Y) * rot(.24f * leg.lift, X);
+        if (s < 0)
+            shoe = rot(-.95f * pose, Z) * rot(1.35f * pose, Y) * shoe;
+        else
+            shoe = rot(.62f * pose, Y) * shoe;
+        set(leg.side + "UpperLeg", transpose(pelvis) * thigh);
+        set(leg.side + "LowerLeg", transpose(thigh) * shin);
+        set(leg.side + "Foot", transpose(shin) * shoe);
     }
     for (size_t i : order) {
         auto& n = nodes[i];
@@ -346,7 +525,9 @@ void Avatar::pose(float beat, int song) {
     }
     float support = std::min(nodes[bones.at("leftFoot")].world[3].y, nodes[bones.at("rightFoot")].world[3].y);
     vec3 base = center + Y * (support - ankleY);
-    mat4 stage = shift({-1.85f * swing, footY, footZ}) * rot(radians(25.f), X) * facing *
-                 scale(mat4(1), vec3(63.f / height)) * shift(-base);
+    mat4 stage = shift({x * scaleMM, placement.y(), placement.z()}) * rot(radians(25.f), X) * facing *
+                 scale(mat4(1), vec3(scaleMM)) * shift(-base);
+    ankles[0] = stage * nodes[bones.at("leftFoot")].world[3];
+    ankles[1] = stage * nodes[bones.at("rightFoot")].world[3];
     deform(stage);
 }
