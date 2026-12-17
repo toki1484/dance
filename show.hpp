@@ -17,8 +17,6 @@ struct Show : Highway {
     }
     void measure(const Avatar& dancer) {
         bounds = {};
-        if (!energy)
-            return;
         // Preserve side clearance for both eyes at a 385 mm viewing distance,
         // including off-axis views. Reuse these limits in each layout.
         for (auto& part : dancer.parts)
@@ -33,9 +31,6 @@ struct Show : Highway {
             }
     }
     void travel(Placement placement) {
-        floorShift = singerShift = Y * lift;
-        if (!energy)
-            return;
         const float theta = (beat - .5f) * circleRad / 8;
         float amount = energy * (placement.depth == 0 ? .56f : 1.f);
         // Carve a wide figure eight. Every other pass through the centre
@@ -43,11 +38,14 @@ struct Show : Highway {
         float across = sinf(theta) * (.93f + .13f * cosf(theta));
         float wave = cosf(theta);
         float launch = std::max(0.f, wave);
-        float forward = amount * (6.0f * wave - 2.0f + 5.f * launch * launch) +
+        // Keep the far end of the orbit behind the panel even on the near
+        // preset. Use the actual posed fingers, hair and shoes for both eyes.
+        float retreat = .5f * (1.f - wave) * std::max(0.f, placement.slide());
+        float forward = amount * (6.f * wave - 2.f + 5.f * launch * launch - retreat) +
                         (placement.depth == 0 ? 2.f : 5.2f) * jump;
-        float room = std::min(placement.frontLimit() - bounds.front - .45f,
-                              bounds.clearance + .46631f * (lift - 5.f) - .3f);
-        float z = std::min(forward, std::max(0.f, room));
+        float room = std::min(placement.frontLimit() - bounds.front - .35f,
+                              bounds.clearance + .46631f * (lift - 5.f * energy) - .35f);
+        float z = std::min(forward, room);
         float margin = std::max(z * .26f, -z * .08f);
         float x = across * energy * (wide ? 46.f : 12.4f);
         if (!wide) {
@@ -71,13 +69,16 @@ struct Show : Highway {
             } else
                 x = (low + high) * .5f;
         }
-        float rise = energy * (2.2f * sinf(theta * 2.f) - 1.6f) - .24f * z;
+        float rise = energy * (2.2f * sinf(theta * 2.f) - 1.6f) - mix(.46631f, .24f, energy) * z;
         float ceiling = (wide ? 54.7f : 55.5f) - bounds.top - .25f * std::max(0.f, z);
-        float air = jump * (wide ? 9.f : 7.f);
-        float y = std::min(lift + rise + .52f * air, std::max(lift - 5.f, ceiling));
+        float air = jump * (placement.depth == 0 ? 7.f : wide ? 11.f : 10.f);
+        float y = lift + rise + .52f * air;
+        if (energy)
+            y = clamp(y, lift - 5.f, std::max(lift - 5.f, ceiling));
         singerShift = vec3(x, y, z);
-        // The podium falls away during take-off while the singer rises.
-        floorShift = singerShift - Y * air;
+        // Lift perpendicular to the stand, keeping the shoe shadows on the
+        // same patch of the moving deck through take-off and landing.
+        floorShift = singerShift - standUp * air;
     }
     // Orbiting light trails wrap behind and in front of the skirt. The
     // camera and note timing never move with the performer.

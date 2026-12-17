@@ -189,13 +189,16 @@ struct Concert {
         }
     }
 
+    static constexpr vec3 standUp{0, .90631f, .42262f}, along{0, -.42262f, .90631f};
     void podium(const Avatar& dancer, Placement place, bool playing, vec3 floorShift, vec3 singerShift) {
         float radius = playing ? (wide ? 21.f : 16.7f) : 22.f;
         vec3 center = vec3(0, place.y() - .4f, place.z()) + floorShift;
-        const vec3 up(0, .90631f, .42262f), along(0, -.42262f, .90631f);
+        // The near lip must stay behind the vertical plane at the panel's
+        // lower edge, even as the platform slides closer to the audience.
+        float reach = std::min(radius, dot(-center - Y * 68.04f, along) - .45f);
         auto at = [&](int i, float r, float h) {
             auto d = radial(circleRad * i / 80);
-            return center + X * (d.x * r) + along * (d.y * r) + up * h;
+            return center + X * (d.x * r) + along * (d.y * r * reach / radius) + standUp * h;
         };
         for (int i = 0; i < 80; i++) {
             auto strip = [&](float r, float w, float h, float drop, vec4 c) {
@@ -217,7 +220,7 @@ struct Concert {
         for (auto ankle : dancer.ankles) {
             vec3 q = ankle + singerShift - center;
             auto p = center + X * q.x + along * (dot(q, along) + 1);
-            deck.halo(p, 7.8, 3.1, 0x090924, .86f / (1 + std::max(0.f, dot(q, up) - 3) * .25f));
+            deck.halo(p, 7.8, 3.1, 0x090924, .86f / (1 + std::max(0.f, dot(q, standUp) - 3) * .25f));
         }
     }
 };

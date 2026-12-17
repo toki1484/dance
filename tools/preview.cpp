@@ -104,9 +104,12 @@ void gameplayStereo(mn1::Target& target, GLuint array, Stage& stage, Avatar& dan
             auto x = [&](int layer) { return changedX(scene, noAvatar, layer, {0, y}, {25, 3}); };
             return x(0) - x(1);
         };
-        float head = disparity(30 + stage.lift), legs = disparity(-13 + stage.lift);
+        float row = stage.singerShift.y + stage.placement.y() - footY;
+        float head = disparity(30 + row), legs = disparity(-13 + row);
         std::cerr << "Dancer at beat " << beat << ", head / legs L-R mm: " << head << ", " << legs << '\n';
-        check(head > .6f && legs < -.15f, "Dancer does not straddle the panel in the eye images");
+        // At 520 mm the same physical depth produces less disparity than at 385 mm.
+        float depth = (eyes[1].x - eyes[0].x) * 10.f / (eyes[0].z - 10.f);
+        check(head > depth && head - legs > 1.8f, "Insufficient dancer depth in the eye images");
     }
     constexpr int lane = 1;
     auto measure = [&](const char* label, const Pixels& a, const Pixels& b, vec3 point, vec2 radius) {
@@ -179,7 +182,8 @@ void highwayBounds() {
                     g.notes = {{4, lane, false, 2, true, 0}};
                     g.hits[lane] = {4, 0};
                 }
-                h.highway(g, lane == 3);
+                h.controls = lane == 3 ? Controls::DualSense : Controls::Keyboard;
+                h.highway(g);
                 for (const auto* b : {&h.road, &h.targets, &h.bars, &h.front, &h.text, &h.glow, &h.accents})
                     for (const auto& v : b->vertices) {
                         auto p = v.p;
@@ -224,29 +228,23 @@ void stereoTest(Stage& stage, Avatar& dancer) {
             for (int i = 0; i < 2 * samples * endBeat; i++) {
                 int song = i / (samples * endBeat);
                 float b = (i % (samples * endBeat) + .5f) / samples;
-                singer->pose(b, song, Placement{1, size});
+                // Interleave all three depth settings across both beat orders.
+                Placement preset{i % 3, size};
+                singer->pose(b, song, preset);
+                stage.measure(*singer);
+                stage.travel(preset);
                 vec3 lo(1000), hi(-1000);
                 for (auto& part : singer->parts)
                     for (auto& v : part.batch.vertices) {
-                        lo = glm::min(lo, v.p);
-                        hi = glm::max(hi, v.p);
-                        if (singer->melo) {
-                            // Project into both eyes at the edge of a head movement.
-                            // F5 is a rigid change in depth. Test both extremes.
-                            for (float slide : {Placement{0, size}.slide(), Placement{2, size}.slide()}) {
-                                float z = v.p.z + slide;
-                                float x = (385 * std::abs(v.p.x) + 64 * std::abs(z)) / (385 - z);
-                                check(x < 34.02f, "Melo clipped by the side of one eye");
-                            }
-                        }
+                        vec3 p = v.p + stage.singerShift;
+                        lo = glm::min(lo, p);
+                        hi = glm::max(hi, p);
+                        float x = (385 * std::abs(p.x) + 64 * std::abs(p.z)) / (385 - p.z);
+                        check(x < 34.02f, "Dancer clipped by the side of one eye");
+                        check(p.z < .46631f * (p.y + 68.04f), "Dancer clipped by stand");
                     }
-                for (int depth : {0, 1, 2}) {
-                    Placement preset{depth, size};
-                    check(lo.z + preset.slide() < 0 && hi.z + preset.slide() > 5 &&
-                              hi.z + preset.slide() < preset.frontLimit(),
-                          "Character depth or clipping");
-                }
-                check(lo.x > -34 && hi.x < 34 && lo.x < 0 && hi.x > 0, "Character outside panel");
+                check(lo.z < 0 && hi.z > 5 && hi.z < preset.frontLimit(), "Character depth or clipping");
+                check(lo.x < 0 && hi.x > 0, "Character outside panel");
             }
         }
     }
@@ -297,6 +295,8 @@ void stereoTest(Stage& stage, Avatar& dancer) {
         stage.placement = {depth, 0};
         stage.make(dancer, 0);
         auto pair = renderPair(target, array, stage, dancer, centered);
+        for (const auto& v : stage.deck.vertices)
+            check(v.p.z < .46631f * (v.p.y + 68.04f), "Studio podium clipped by stand");
         stage.make(dancer, 4.95f);
         check(pair == renderPair(target, array, stage, dancer, centered), "Studio pose drifting");
         Avatar empty;
@@ -307,11 +307,27 @@ void stereoTest(Stage& stage, Avatar& dancer) {
         };
         float delta = x(0) - x(1);
         std::cerr << "Studio depth " << depth << ", head region L-R mm: " << delta << '\n';
-        check(delta > previous + .2f, "Studio disparity did not increase");
+        check(delta > previous + .35f, "Studio disparity did not increase");
+        if (depth == 1)
+            check(delta > 2.f, "Default face must project well in front of the panel");
         previous = delta;
     }
     stage.studio = false;
     stage.placement = {};
+    // The moving menu must present the same real depth as the F9 pose.
+    stage.make(dancer, float(.7 * 60 / stage.tempo()));
+    {
+        Avatar empty;
+        auto pair = renderPair(target, array, stage, dancer, centered);
+        auto bare = renderPair(target, array, stage, empty, centered);
+        auto x = [&](int eye) {
+            float row = 30 + stage.singerShift.y + stage.placement.y() - footY;
+            return changedX(pair, bare, eye, {0, row}, {30, 4});
+        };
+        float delta = x(0) - x(1);
+        std::cerr << "Menu head L-R mm: " << delta << '\n';
+        check(delta > 2.f, "Insufficient menu face depth");
+    }
     // The Kit prefers an sRGB swapchain and also accepts RGBA8. Vary head
     // position and distance, with a slight yaw for asymmetric projections.
     std::cerr << "RGBA8, viewer right of center\n";
@@ -411,22 +427,27 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
 // Render the same timestamp through both viewport layouts. All controls
 // and charts belong to the game. Only this test harness simulates presses.
 void samples(Stage& st, Avatar& a, bool save) {
-    for (int j = 0; j <= 16; j++) {
+    for (int j = 0; j <= 22; j++) {
         auto& g = st.game;
-        g.start(j >= 9 ? 7 : 0, j == 13 ? 0 : j >= 9 ? 2 : 1);
-        st.mode = j == 0 || j == 7 || j == 13 || j == 14 || j == 16 ? Menu : j == 8 ? Result : Playing;
-        st.help = j == 16;
-        st.pad = j == 13;
+        bool easy = j == 13 || (j >= 17 && j != 22);
+        g.start(j >= 9 ? 7 : 0, easy ? 0 : j >= 9 ? 2 : 1);
+        st.help = j == 16 || j == 18;
+        bool menu = st.help || j == 0 || j == 7 || j == 13 || j == 14 || j == 17;
+        st.mode = menu ? Menu : (j == 8 || j == 20) ? Result : Playing;
+        st.controls = j >= 17 ? Controls::DualSense : j == 13 ? Controls::XInput : Controls::Keyboard;
+        st.paused = j == 21;
         st.studio = j == 7;
-        float t[] = {0,     2.25f, 4.1f,  8.16f, 9.32f, 14.12f, 17.2f,  0, 104,
-                     16.5f, 18.5f, 20.4f, 22.4f, 0,     0,      32.55f, 0};
+        float t[] = {0,     2.25f, 4.1f, 8.16f,  9.32f, 14.12f, 17.2f, 0,  104, 16.5f, 18.5f, 20.4f,
+                     22.4f, 0,     0,    32.55f, 0,     0,      0,     23, 104, 4.2f,  16.45f};
         for (auto& n : g.notes) {
-            if (n.beat > t[j])
+            if (n.beat > t[j] || j == 19 || j == 20)
                 break;
             g.tick(n.beat, 0);
             g.press(n.lane);
         }
         g.tick(t[j], 0);
+        if (j == 19 || j == 20)
+            check(!g.hp && !g.failed() && g.over() == (j == 20), "EASY did not play to completion");
         st.make(a, .37f);
         for (bool wide : {false, true}) {
             int w = wide ? 1600 : width, h = wide ? 900 : height;
@@ -493,8 +514,9 @@ void liveTest(Stage& st, Avatar& dancer) {
                   << st.bounds.front << " L-R " << disparity << " mm\n";
         if (b == 16.5f) {
             peak = disparity;
-            check(st.jump > .98f && st.energy == 1 && st.singerShift.y - st.floorShift.y >= 6.9f,
-                  "Missing live jump");
+            auto lift = st.singerShift - st.floorShift;
+            check(st.jump > .98f && st.energy == 1 && length(lift - Concert::standUp * 10.f) < .01f,
+                  "Missing vertical jump above the tilted podium");
             st.paused = true;
             st.make(dancer, 100.f);
             auto paused = renderPair(target, array, st, dancer, eyes);
@@ -511,7 +533,7 @@ void liveTest(Stage& st, Avatar& dancer) {
             check(side * st.singerShift.x > 30, "Missing landscape travel");
         }
     }
-    check(peak > 1.f && peak - back > 1.f, "Insufficient depth change on the jump");
+    check(peak > 2.f && peak - back > 2.4f, "Insufficient depth change on the jump");
     glDeleteTextures(1, &array);
 
     for (int size : {0, 1, 2}) {
@@ -521,7 +543,7 @@ void liveTest(Stage& st, Avatar& dancer) {
             g.beat = b;
             st.beat = b;
             st.rehearse(g, true);
-            Placement place{1, size};
+            Placement place{i % 3, size};
             dancer.pose(b, g.id, place, st.energy, st.jump);
             st.measure(dancer);
             st.wide = false;
@@ -533,12 +555,13 @@ void liveTest(Stage& st, Avatar& dancer) {
                     x = std::max(x, (385 * std::abs(a.x) + 64 * std::abs(a.z)) / (385 - a.z));
                     top = std::max(top, (385 * a.y + 24 * std::abs(a.z)) / (385 - a.z));
                     front = std::max(front, a.z);
+                    check(a.z < place.frontLimit(), "Live gesture clipped at the front");
                     clearance = std::min(clearance, (a.y + 68.04f) * .46631f - a.z);
                 }
         }
         std::cerr << "Active bounds " << size << " x/y/z " << x << "/" << top << "/" << front
                   << " floor clearance " << clearance << '\n';
-        check(x < 34.02 && top < 68.04 && front < 30.5 && clearance >= 0, "Live gesture clipped");
+        check(x < 34.02 && top < 68.04 && clearance >= 0, "Live gesture clipped");
     }
 }
 

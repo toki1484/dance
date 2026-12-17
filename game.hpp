@@ -113,7 +113,9 @@ constexpr float footY = -21.5f, footZ = -9.f;
 // note highway or the viewer's calibrated projection.
 struct Placement {
     int depth = 1, size = 0;
-    float slide() const { return depth == 0 ? -4.8f : depth == 2 ? 3.2f : 0.f; }
+    // Nominal travel towards the viewer. The posed mesh can require a
+    // little extra space for a raised hand, especially at 110% scale.
+    float slide() const { return depth == 0 ? -4.8f : depth == 2 ? 8.8f : 5.6f; }
     float y() const { return footY - .46630766f * slide(); }
     float z() const { return footZ + slide(); }
     int percent() const { return size == 1 ? 110 : size == 2 ? 90 : 100; }
@@ -167,7 +169,9 @@ struct Game {
     // playable beat and the end of the results lead-out are distinct.
     double localBpm = 0, musicEnd = 100, finishBeat = endBeat;
     double tempo() const { return localBpm > 0 ? localBpm : songs[id].bpm; }
-    bool over() const { return hp <= 0 || beat >= finishBeat; }
+    bool noFail() const { return difficulty == 0; }
+    bool failed() const { return !noFail() && hp <= 0; }
+    bool over() const { return failed() || beat >= finishBeat; }
     void start(int song, int difficulty = 1) {
         *this = Game{};
         id = song;
@@ -259,7 +263,7 @@ struct Game {
                 expired[n.lane] = n.beat;
                 n.done = true;
                 judge(3, n.lane);
-                if (!hp)
+                if (failed())
                     return;
             }
         }

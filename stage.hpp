@@ -18,7 +18,7 @@ struct Stage : Show {
     int style() const { return library.active && library.track ? int(library.track->key % 10) : game.id; }
     Mode mode = Menu;
     bool xyna = false;
-    bool pad = false, diagnostic = false, studio = false;
+    bool diagnostic = false, studio = false;
     Placement placement;
     bool paused = false, help = false, tracked = false;
     int model = 0, offset = 0;
@@ -102,12 +102,17 @@ struct Stage : Show {
                 front.line(p + side * r * .52f * Y, p - side * r * .52f * Y + h * r * X, .65f, rgba(snow));
         }
         float yy = y + (wide ? 7.9f : 5.26f);
-        text.jp(U"上下で難易度", x - (wide ? 14.f : 12.f), yy, wide ? 2.56f : 1.94f, snow);
+        float spacing = game.noFail() ? step * 1.11f : (wide ? 14.f : 12.f);
+        text.jp(U"上下で難易度", x - spacing, yy, wide ? 2.56f : 1.94f, snow);
+        if (game.noFail()) {
+            front.pill({x, yy, 0}, wide ? 17.f : 14.f, wide ? 4.7f : 3.55f, rgba(0x15404e));
+            text.label("NO FAIL", x, yy, wide ? 2.35f : 1.85f, lime);
+        }
         auto count = library.active
                          ? (library.track ? int(library.track->analysis.charts[game.difficulty].size()) : 0)
                          : counts[game.id][game.difficulty];
-        text.label((count ? std::to_string(count) : "--") + " NOTES", x + (wide ? 14.f : 12.f), yy,
-                   wide ? 2.61f : 1.93f, difficultyColor(game.difficulty));
+        text.label((count ? std::to_string(count) : "--") + " NOTES", x + spacing, yy, wide ? 2.61f : 1.93f,
+                   difficultyColor(game.difficulty));
     }
     // Screen-locked like the judgement line. The tracked cursor is the
     // only part of the gauge that moves in response to the viewer.
@@ -174,7 +179,8 @@ struct Stage : Show {
             front.pill(cursor + X * (2.75f * side * unit), 1.06f * unit, 2.37f * unit, rgba(tone));
         }
         text.label(tracked ? "HEAD"
-                   : pad   ? "LB / RB"
+                   : ps5() ? "L1 / R1"
+                   : pad() ? "LB / RB"
                            : "Q / E",
                    -tag, y, wide ? 2.85f : 1.94f, snow, 0, .08f);
         std::string label = hit       ? "+" + std::to_string(g.headPoints)
@@ -216,20 +222,25 @@ struct Stage : Show {
         text.label(digits(g.score, 8), left + (wide ? 16.f : 8.4f), y - (wide ? 5.75f : 3.36f),
                    wide ? 5.1f : 2.52f, snow);
         float right = wide ? 94 : 31, lifeW = wide ? 41 : 14.6f;
-        Color life = g.hp > 30 ? 0x74f9ac : 0xff525e;
+        Color life = g.hp > 30 ? 0x74f9ac : g.noFail() ? ice : 0xff525e;
         front.heart({right - lifeW - (wide ? 4.3f : 2.5f), y, 0}, wide ? 2.48f : 1.55f, life);
-        if (wide)
+        if (wide) {
             text.label("LIFE", right - lifeW + 3.5f, y + 4.3f, 3.f);
+            if (g.noFail())
+                text.label("NO FAIL", right - lifeW * .5f, y + 4.3f, 2.5f, lime);
+        }
         text.label(std::to_string(g.hp), wide ? right - 3.5f : 8.94f, wide ? y + 4.3f : y,
                    wide ? 3.8f : 2.15f);
         front.pill({right - lifeW / 2, y, 0}, lifeW, wide ? 3 : 1.92f, rgba(0x434570));
         front.pill({right - lifeW + lifeW * g.hp / 200, y, 0}, lifeW * g.hp / 100, wide ? 3 : 1.92f,
                    rgba(life));
+        if (!wide && g.noFail() && !g.hp)
+            text.label("NO FAIL", right - lifeW * .5f, y, 1.86f, lime);
         if (wide) {
             front.ring({107, 59, 0}, 4.6f, 4.6f, rgba(snow));
             for (float i : {-1.05f, 1.05f})
                 front.box({107 + i, 59, 0}, 1.18f, 4.25f, rgba(night));
-            text.label(pad ? "START" : "P", 107, 51.8f, 2.45f, lilac);
+            text.label(ps5() ? "OPTIONS" : pad() ? "START" : "P", 107, 51.8f, 2.45f, lilac);
             panel(-87, 22, 51, 16, blue);
             if (library.active)
                 localTitle().label(-87, 24.2f, 3.85f, 46, snow);
@@ -285,8 +296,8 @@ struct Stage : Show {
     }
 
     void importHint(float x, float y, float h) {
-        if (pad)
-            text.jp(U"LB / RB   曲リスト切替", x, y, h, ice);
+        if (pad())
+            text.jp(ps5() ? U"L1 / R1   曲リスト切替" : U"LB / RB   曲リスト切替", x, y, h, ice);
         else
             text.jp(library.active ? U"O   曲を追加     Tab   内蔵曲" : U"O   曲を追加     Tab   マイ曲", x,
                     y, h, ice);
@@ -318,8 +329,8 @@ struct Stage : Show {
             text.jp(U"音楽ファイルをドロップ", 78, y + 3.4f, 2.78f, snow);
             text.label("MP3   WAV   FLAC   OGG   M4A", 78, y - 3.8f, 2.32f, ice);
         }
-        text.label(pad ? "D-PAD    SELECT"
-                       : (library.count() > 10 ? "<   SELECT   >      PgUp / PgDn" : "<    SELECT    >"),
+        text.label(pad() ? "D-PAD    SELECT"
+                         : (library.count() > 10 ? "<   SELECT   >      PgUp / PgDn" : "<    SELECT    >"),
                    78, -56.6f, 2.78f, ice);
     }
     void localCard(float x, float cy) {
@@ -351,6 +362,19 @@ struct Stage : Show {
     static Picker avatarCycle(bool landscape) {
         return landscape ? Picker{{1, -41.7f}, {45, 7}} : Picker{{-20.5f, -61.15f}, {22, 4.25f}};
     }
+    void prompt(int lane, const char* keyboard, const std::string& action, float x, float y, float h,
+                Color color) {
+        if (ps5()) {
+            float width = 0;
+            for (unsigned char c : action)
+                width += (advances[c] + 1) * h / 36;
+            symbol(lane, {x - width * .5f - .4f * h, y, 0}, h, color == night ? night : symbols[lane]);
+            text.label(action, x + .9f * h, y, h, color);
+        } else {
+            auto key = pad() ? std::string(1, "XAYB"[lane]) : std::string(keyboard);
+            text.label(key + "   " + action, x, y, h, color);
+        }
+    }
     void avatarControls() {
         const auto button = avatarButton(wide);
         const vec3 c(button.center, 0);
@@ -365,7 +389,10 @@ struct Stage : Show {
 
         vec2 name = avatarCycle(wide).center;
         float h = wide ? 3.55f : 2.25f, span = wide ? 20.f : 9.7f;
-        text.label(pad ? "Y" : "V", name.x - span, name.y, h, ice);
+        if (ps5())
+            symbol(2, {name.x - span, name.y, 0}, h, symbols[2]);
+        else
+            text.label(pad() ? "Y" : "V", name.x - span, name.y, h, ice);
         if (customModel())
             avatarName.label(name.x, name.y, h, wide ? 32 : 15.f, snow);
         else if (xyna && wide)
@@ -414,7 +441,7 @@ struct Stage : Show {
                 text.label(songs[j].title, px - 2, py, 3.25f, sel ? night : snow);
                 text.label(std::to_string(songs[j].bpm), px + 25, py, 2.55f, sel ? night : lilac);
             }
-            text.label(pad ? "D-PAD    SELECT" : "<    SELECT    >", 78, -56.6f, 2.78f, ice);
+            text.label(pad() ? "D-PAD    SELECT" : "<    SELECT    >", 78, -56.6f, 2.78f, ice);
         }
         float cy = wide ? 1.3f : -33.4f;
         panel(x, cy, wide ? 68 : 60, wide ? 21 : 13.8f, iris);
@@ -439,21 +466,23 @@ struct Stage : Show {
         float by = wide ? -36 : -55.2f;
         front.pill({x, by - 1, 0}, wide ? 53 : 42, wide ? 10.6f : 5.66f, rgba(0x6b3e9a));
         front.pill({x, by, 0}, wide ? 53 : 42, wide ? 10.6f : 5.66f, rgba(0xfe83d1));
-        std::string action = pad ? "A   " : "ENTER   ";
-        action += library.failed ? "RETRY" : library.queued ? "WAIT" : "PLAY";
-        text.label(action, x, by, wide ? 4.25f : 2.49f, night);
+        prompt(1, "ENTER",
+               library.failed   ? "RETRY"
+               : library.queued ? "WAIT"
+                                : "PLAY",
+               x, by, wide ? 4.25f : 2.49f, night);
         avatarControls();
         if (wide) {
-            text.label(pad ? "X   HELP" : "F2   HELP", x - 14, -48, 3.35f, snow);
+            prompt(0, "F2", "HELP", x - 14, -48, 3.35f, snow);
             text.label("F9   STUDIO", x + 14, -48, 3.35f, snow);
         } else
-            text.label(pad ? "X  HELP" : "F2  HELP", 23, -61.15f, 2.25f, snow);
+            prompt(0, "F2", "HELP", 23, -61.15f, 2.25f, snow);
     }
     void resultCard() {
         float x = wide ? 76 : 0, y = wide ? 8 : -41.8f;
         panel(x, y + 2.5f, 63, 34, iris);
         auto& g = game;
-        title(g.hp ? "STAGE CLEAR" : "TRY AGAIN", x, y + 10, 4.4f, g.hp ? ice : pink, snow);
+        title(g.failed() ? "TRY AGAIN" : "STAGE CLEAR", x, y + 10, 4.4f, g.failed() ? pink : ice, snow);
         text.label(std::to_string(g.score) + " pts", x, y + 3.4f, 4.65f, snow);
         text.label("BEST " + std::to_string(g.best) + "    HEAD " + std::to_string(g.bonus) + "    BACK " +
                        std::to_string(g.returns),
@@ -465,7 +494,7 @@ struct Stage : Show {
             text.label(std::to_string(g.counts[i]), px, y - 10.5f, 2.5f);
         }
         front.pill({x, y - 19.5f, 0}, 41, 6.7f, rgba(ice));
-        text.label(pad ? "A   TRACKS" : "ENTER   TRACKS", x, y - 19.5f, 2.5f, night);
+        prompt(1, "ENTER", "TRACKS", x, y - 19.5f, 2.5f, night);
         text.label(std::string(difficulties[g.difficulty]) + "    /    HIT  " +
                        std::to_string(g.live.overall()) + "%",
                    x, y + 16.3f, wide ? 2.85f : 2.45f, difficultyColor(g.difficulty));
@@ -482,7 +511,7 @@ struct Stage : Show {
         for (int i = 0; i < 4; i++) {
             float x = (i - 1.5f) * 13;
             front.pill({x, 37, 0}, 11, 8, rgba(lanes[i]), 1.8f);
-            text.label(std::string(1, (pad ? "XAYB" : "DFJK")[i]), x, 37, 4.3f, night);
+            legend(i, {x, 37, 0}, 4.3f, true);
         }
         text.jp(U"金色は帯の終わりまで長押し", 0, 28, 2.5f, lemon);
         text.jp(U"緑のペアは同時押し", 0, 22.4f, 2.5f, lime);
@@ -495,16 +524,26 @@ struct Stage : Show {
             text.label(ms[i], 0, y, 2.65f, snow);
             text.label(points[i], 17, y, 2.65f, i == 3 ? pink : lilac);
         }
-        text.jp(U"上の光に頭を約２cm動かし中央へ", 0, -10, 2.34f, ice);
-        text.jp(pad ? U"LB / RB で代用" : U"Q / E で代用", 0, -15.4f, 2.24f, lilac);
-        text.jp(pad ? U"Start  一時停止" : U"P  一時停止", 0, -21, 2.25f, snow);
+        text.jp(U"EASY は HP 0 でも続行", 0, -7.9f, 2.25f, lime);
+        text.jp(U"上の光に頭を約２cm動かし中央へ", 0, -12.6f, 2.34f, ice);
+        text.jp(ps5()   ? U"L1 / R1 で代用"
+                : pad() ? U"LB / RB で代用"
+                        : U"Q / E で代用",
+                0, -17, 2.24f, lilac);
+        text.jp(ps5()   ? U"Options  一時停止"
+                : pad() ? U"Start  一時停止"
+                        : U"P  一時停止",
+                0, -21.5f, 2.25f, snow);
         text.jp(U"O で音楽を追加   Tab で切替", 0, -26, 2.26f, lemon);
         text.jp(U"左右キーでタイミング調整", 0, -31.5f, 2.46f, snow);
         text.label("<   " + std::to_string(offset) + " ms   >", 0, -37, 3.64f, ice);
         text.jp(U"音が遅い場合は値を増やす", 0, -43, 2.1f, lilac);
         text.jp(U"直近１６回の正答率でダンスが進化", 0, -48.f, 2.34f, lemon);
-        text.jp(pad ? U"M  VRMを選択    Y  切替" : U"M  VRMを選択    V  切替", 0, -52.7f, 2.34f, ice);
-        text.jp(pad ? U"A  戻る" : U"Enter  戻る", 0, -57.5f, 2.65f, snow);
+        text.jp(ps5()   ? U"M  VRMを選択    △  切替"
+                : pad() ? U"M  VRMを選択    Y  切替"
+                        : U"M  VRMを選択    V  切替",
+                0, -52.7f, 2.34f, ice);
+        text.jp(ps5() ? U"○  戻る" : pad() ? U"A  戻る" : U"Enter  戻る", 0, -57.5f, 2.65f, snow);
     }
     void studioCard() {
         if (customModel())
@@ -598,7 +637,7 @@ struct Stage : Show {
             return;
         }
         if (mode == Menu && !wide && !studio)
-            lift = 1.8f;
+            lift = 2.8f + std::max(0.f, placement.slide()) * .46631f;
         if (mode == Playing)
             lift = (wide ? 11.65f : 10.7f) - (placement.size == 1 ? 5.75f : 0.f);
         travel(placement);
@@ -613,7 +652,7 @@ struct Stage : Show {
         } else
             flourish(beat * .47f, .86f);
         if (xyna && (studio || (mode == Menu && !wide)))
-            text.label("XYNA   /   REMmaple", 0, studio ? -26.5f : 44.5f, wide ? 2.7f : 1.9f, snow);
+            text.label("XYNA   /   REMmaple", 0, studio ? -29.4f : 44.5f, wide ? 2.7f : 1.9f, snow);
         if (studio)
             studioCard();
         else if (mode == Menu)
@@ -621,7 +660,7 @@ struct Stage : Show {
         else if (mode == Result)
             resultCard();
         else {
-            highway(game, pad);
+            highway(game);
             lightShow(placement);
             playStats();
             if (paused) {
@@ -629,8 +668,14 @@ struct Stage : Show {
                 overlay.pill({0, 0, 0}, 57, 34, rgba(iris), 3);
                 overlay.pill({0, 0, 0}, 56.5f, 33.5f, rgba(night), 3);
                 topText.jp(U"一時停止", 0, 9, 4.5f, snow);
-                topText.label(pad ? "START   RESUME" : "P   RESUME", 0, 0, 2.8, ice);
-                topText.label(pad ? "BACK   TRACKS" : "ESC   TRACKS", 0, -7, 2.4, lilac);
+                topText.label(ps5()   ? "OPTIONS   RESUME"
+                              : pad() ? "START   RESUME"
+                                      : "P   RESUME",
+                              0, 0, 2.8, ice);
+                topText.label(ps5()   ? "CREATE   TRACKS"
+                              : pad() ? "BACK   TRACKS"
+                                      : "ESC   TRACKS",
+                              0, -7, 2.4, lilac);
             }
         }
     }

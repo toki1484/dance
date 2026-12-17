@@ -32,7 +32,11 @@ int main() {
             float tilt = std::tan(25.f * circleRad / 360.f);
             assert(std::abs(p.y() - footY + tilt * (p.z() - footZ)) < .001f);
             assert(p.z() < 0 && p.z() > Flight::z(0));
-            assert(p.frontLimit() - p.z() > 39.f);
+            assert(p.frontLimit() - p.z() > 33.f);
+            if (depth == 1)
+                assert(p.z() > -4.f);
+            if (depth == 2)
+                assert(p.z() > -1.f);
             assert(p.percent() == (size == 0 ? 100 : size == 1 ? 110 : 90));
         }
     }
@@ -174,13 +178,43 @@ int main() {
         assert(game.hp == 91 && game.combo == 1);
         game.tick(game.notes[2].beat + .4, 0);
         assert(game.combo == 0 && game.best == 1 && game.hp == 81);
-        game.start(id);
-        game.tick(60, 0);
-        assert(game.hp == 0 && game.over() && game.counts[3] == 10);
-        game.press(0);
-        game.tick(80, 0);
-        assert(game.counts[3] == 10 && game.score == 0);
+        for (int level : {0, 1, 2}) {
+            game.start(id, level);
+            game.tick(60, 0);
+            assert(game.noFail() == (level == 0) && game.hp == 0);
+            if (level == 0) {
+                assert(!game.failed() && !game.over() && game.counts[3] > 10);
+                game.tick(endBeat, 0);
+                assert(game.over() && !game.failed() && game.counts[3] == int(game.notes.size()));
+            } else {
+                assert(game.failed() && game.over() && game.counts[3] == 10);
+                game.press(0);
+                game.tick(80, 0);
+                assert(game.counts[3] == 10 && game.score == 0);
+            }
+        }
     }
+    // EASY still judges wrong buttons, early releases and missed notes at zero HP.
+    game.start(0, 0);
+    game.notes = {{4, 0}, {5, 1, false, 2}, {8, 2, false, 2}, {11, 3}, {16, 0}};
+    game.hp = 10;
+    game.tick(4, 0);
+    game.press(1);
+    assert(game.hp == 0 && !game.over() && game.counts[3] == 1);
+    game.tick(5, 0);
+    game.press(1);
+    game.release(1);
+    assert(game.hp == 0 && game.counts[3] == 2 && !game.holding(1));
+    game.tick(8, 0);
+    game.press(2);
+    assert(game.holding(2));
+    game.tick(10, 0);
+    assert(game.hp == 1 && game.combo == 1 && game.score == 1000);
+    game.tick(12, -18);
+    assert(game.hp == 0 && game.counts[3] == 3 && game.combo == 0 && game.bonus == 1);
+    game.tick(16, 0);
+    game.press(0);
+    assert(game.returns == 1 && game.hp == 1 && game.score == 4000);
     game.start(9);
     game.notes = {{10, 0}, {10.5, 1}};
     game.tick(10.2, 0);

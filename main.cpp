@@ -264,6 +264,7 @@ struct App {
     AvatarLibrary models;
     std::wstring caption;
     bool pcOnly;
+    bool dualSensePresent = false;
     App(Host& h, std::ostream& out, fs::path path, Launch options)
         : host(h), log(out), data(std::move(path)), xr(log, options), pcOnly(options.pc) {
         stage.diagnostic = options.diagnostic;
@@ -541,7 +542,7 @@ struct App {
         auto& g = stage.game;
         stage.mode = Result;
         stage.paused = false;
-        if (g.hp) {
+        if (!g.failed()) {
             auto& lib = stage.library;
             auto& best =
                 lib.active ? lib.records[lib.track->key][g.difficulty] : stage.records[g.difficulty][g.id];
@@ -553,6 +554,14 @@ struct App {
     }
     void update() {
         auto& g = stage.game;
+        if (dualSensePresent != host.dualSenseConnected()) {
+            dualSensePresent = host.dualSenseConnected();
+            if (dualSensePresent && stage.mode == Menu)
+                stage.controls = Controls::DualSense;
+            else if (!dualSensePresent && stage.ps5())
+                stage.controls = Controls::Keyboard;
+            log << "DualSense " << (dualSensePresent ? "connected" : "disconnected") << std::endl;
+        }
         if (stage.mode == Menu) {
             if (host.click && !stage.help && !stage.studio && !stage.diagnostic) {
                 if (Stage::avatarButton(host.landscape).contains(*host.click))
@@ -590,11 +599,13 @@ struct App {
             bool vertical = key == VK_UP || key == VK_DOWN;
             if (vertical && (stage.mode != Menu || stage.help || stage.diagnostic || stage.studio))
                 continue;
-            if (event.controller)
-                stage.pad = true;
-            else if (vertical || key == VK_RETURN || key == VK_LEFT || key == VK_RIGHT ||
-                     key == 'V' || key == 'M' || key == VK_F2)
-                stage.pad = false;
+            if (!event.released) {
+                if (event.controller)
+                    stage.controls = event.dualSense ? Controls::DualSense : Controls::XInput;
+                else if (vertical || key == VK_RETURN || key == VK_LEFT || key == VK_RIGHT || key == 'V' ||
+                         key == 'M' || key == VK_F2)
+                    stage.controls = Controls::Keyboard;
+            }
             if (stage.mode == Menu) {
                 menu(key);
                 if (stage.mode == Playing || host.quit)
@@ -628,7 +639,8 @@ struct App {
                 size_t lane = std::string(Host::laneKeys).find(char(key));
                 if (lane == std::string::npos)
                     continue;
-                stage.pad = event.controller;
+                if (!event.controller && !event.released)
+                    stage.controls = Controls::Keyboard;
                 advance((now - event.time) * .001);
                 if (event.released)
                     g.release(int(lane));

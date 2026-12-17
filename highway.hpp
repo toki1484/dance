@@ -1,7 +1,45 @@
 #pragma once
 #include "concert.hpp"
 
+enum class Controls { Keyboard, XInput, DualSense };
+
 struct Highway : Concert {
+    Controls controls = Controls::Keyboard;
+    bool pad() const { return controls != Controls::Keyboard; }
+    bool ps5() const { return controls == Controls::DualSense; }
+    // Match the physical order of the four face buttons. The same geometry
+    // is used for menu prompts, the help card and the tilted 3D keys.
+    static constexpr Color symbols[4] = {0xff99e9, 0x83ceff, 0x71ffca, 0xff858d};
+    void symbol(int lane, vec3 p, float size, Color color) {
+        float r = size * .5f, w = size * .155f;
+        vec4 c = rgba(color);
+        if (lane == 0) {
+            for (int side : {-1, 1}) {
+                front.box(p + side * (r - w * .5f) * X, w, size, c);
+                front.box(p + side * (r - w * .5f) * Y, size, w, c);
+            }
+        } else if (lane == 1) {
+            for (int side : {-1, 1}) {
+                auto arm = vec3(r, r * side, 0) * .88f;
+                front.line(p - arm, p + arm, w * 1.24f, c);
+            }
+        } else if (lane == 2) {
+            vec3 corners[] = {{0, r * 1.12f, 0}, {-r * 1.24f, -r, 0}, {r * 1.24f, -r, 0}};
+            auto inner = [&](vec3 a) { return a * .59f - Y * (r * .12f); };
+            for (int i = 0; i < 3; ++i) {
+                vec3 a = corners[i], b = corners[(i + 1) % 3];
+                front.quad(p + a, p + b, p + inner(b), p + inner(a), c);
+            }
+        } else
+            front.ring(p, r * 1.09f, w, c, 32);
+    }
+    void legend(int lane, vec3 p, float size, bool light) {
+        if (ps5())
+            symbol(lane, p, size, light ? night : symbols[lane]);
+        else
+            text.label(std::string(1, (pad() ? "XAYB" : "DFJK")[lane]), p.x, p.y, size, light ? night : snow,
+                       p.z);
+    }
     const Color lanes[4] = {0x65eaff, 0xa1adff, 0xf993ff, 0x7affda};
     vec3 point(float lane, float t) const {
         return {(lane - 1.5f) * Flight::spread(t, wide), Flight::y(t, wide), Flight::z(t, wide)};
@@ -53,7 +91,7 @@ struct Highway : Concert {
         }
     }
 
-    void switchKey(int lane, char letter, const Game& game) {
+    void switchKey(int lane, const Game& game) {
         auto p = point(lane, 1);
         auto h = game.hits[lane];
         bool held = game.holding(lane);
@@ -77,13 +115,13 @@ struct Highway : Concert {
             q.y -= .52f;
             q.z -= Flight::pressDepth;
         }
-        size_t face = front.vertices.size(), legend = text.vertices.size();
+        size_t face = front.vertices.size(), firstLetter = text.vertices.size();
         front.pill(q, width, wide ? 8.7f : 6.1f, rgba(active ? hue : 0x242345), 1.3f);
         front.pill(q, width - .43f, wide ? 8.22f : 5.68f, rgba(active ? white : 0x242345), 1.15f);
         front.pill(q + Y * (wide ? 3.5f : 2.54f), width - .9f, .21f, rgba(hue));
-        text.label(std::string(1, letter), q.x, q.y, wide ? 4.8f : 3.8f, active ? night : snow, q.z);
+        legend(lane, q, wide ? 4.8f : 3.8f, active);
         tilt(front, face, q.y);
-        tilt(text, legend, q.y);
+        tilt(text, firstLetter, q.y);
         if (active) {
             halo(glow, q, width * 1.5f, 9, hue, .42f);
             halo(glow, p, Flight::spread(1, wide), 8, hue, .29f);
@@ -227,10 +265,10 @@ struct Highway : Concert {
             }
         }
     }
-    void highway(const Game& game, bool pad) {
+    void highway(const Game& game) {
         track();
         for (int i = 0; i < 4; i++)
-            switchKey(i, (pad ? "XAYB" : "DFJK")[i], game);
+            switchKey(i, game);
         for (auto& n : game.notes)
             if (!n.done && n.duration > 0)
                 ribbon(n);

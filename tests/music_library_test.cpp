@@ -128,9 +128,21 @@ static void checkTrack() {
         assert(library.best(level) == g.score);
     }
 
-    track.start(g);
-    g.tick(g.notes.at(9).beat + .14 / g.seconds(1), 0);
-    assert(g.hp == 0 && g.counts[3] == 10 && g.over() && g.beat < g.musicEnd);
+    for (int level : {0, 1, 2}) {
+        g.difficulty = level;
+        track.start(g);
+        g.tick(g.notes.at(9).beat + .14 / g.seconds(1), 0);
+        assert(g.hp == 0 && g.counts[3] == 10 && g.beat < g.musicEnd);
+        assert(g.failed() == (level != 0) && g.over() == g.failed());
+        if (level == 0) {
+            g.tick(endBeat, 0);
+            assert(!g.over() && g.counts[3] > 10);
+            g.tick(g.musicEnd, 0);
+            assert(!g.over() && g.counts[3] == int(g.notes.size()));
+            g.tick(g.finishBeat, 0);
+            assert(g.over() && !g.failed() && g.hp == 0);
+        }
+    }
     g.start(g.id);
     assert(g.tempo() == songs[7].bpm && g.localBpm == 0 && g.finishBeat == endBeat);
     assert(!g.over() && g.hp == 100 && g.notes.size() == chart(7).size());

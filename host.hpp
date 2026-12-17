@@ -1,4 +1,5 @@
 #pragma once
+#include "dualsense.hpp"
 #include <windows.h>
 #include <shellapi.h>
 #include <xinput.h>
@@ -13,19 +14,16 @@
 #include <utility>
 #include <optional>
 
-struct Press {
-    int key;
-    DWORD time;
-    bool controller = false;
-    bool released = false;
-};
-class Host {
+class Host : public dualsense::Input {
     HGLRC gl = nullptr;
     glm::vec2 previewOffset{0};
     RECT viewport{};
-    WORD buttons = 0;
-    DWORD port = 0;
-    ULONGLONG nextPoll = 0;
+    bool xboxPresent[XUSER_MAX_COUNT]{};
+    DWORD probePort = 0;
+    ULONGLONG nextProbe = 0;
+    bool rawEnabled = false, rescan = false;
+    std::vector<uintptr_t> rawBuffer;
+    std::vector<HANDLE> rawPads;
     static LRESULT CALLBACK handle(HWND w, UINT msg, WPARAM a, LPARAM b) {
         auto* self = reinterpret_cast<Host*>(GetWindowLongPtrW(w, GWLP_USERDATA));
         if (msg == WM_NCCREATE) {
@@ -34,6 +32,13 @@ class Host {
         }
         if (self) {
             switch (msg) {
+            case WM_KILLFOCUS:
+                self->suspend();
+                break;
+            case WM_SETFOCUS:
+            case WM_INPUT_DEVICE_CHANGE:
+                self->rescan = true;
+                break;
             case WM_CLOSE:
                 self->quit = true;
                 return 0;
@@ -93,54 +98,98 @@ class Host {
         if (auto swap = reinterpret_cast<Interval>(proc("wglSwapIntervalEXT")))
             swap(0);
     }
+    static WORD keyboard() {
+        WORD held = 0;
+        for (int i = 0; i < 4; ++i)
+            if (GetKeyState(laneKeys[i]) & 0x8000)
+                held |= laneButtons[i];
+        return held;
+    }
     void gamepad(bool playing) {
-        if (GetTickCount64() < nextPoll)
-            return;
-        XINPUT_STATE state{};
-        if (XInputGetState(port, &state) != ERROR_SUCCESS) {
-            state.Gamepad.wButtons = 0; // disconnect releases any held notes
-            port = (port + 1) % XUSER_MAX_COUNT;
-            nextPoll = GetTickCount64() + 250;
+        static_assert(laneButtons[0] == XINPUT_GAMEPAD_X && laneButtons[1] == XINPUT_GAMEPAD_A &&
+                      laneButtons[2] == XINPUT_GAMEPAD_Y && laneButtons[3] == XINPUT_GAMEPAD_B);
+        // Poll every live port each frame. Stagger the slower disconnected
+        // probes so hotplug checks do not all land on one beat.
+        auto now = GetTickCount64();
+        DWORD probe = XUSER_MAX_COUNT;
+        if (now >= nextProbe) {
+            probe = probePort;
+            probePort = (probePort + 1) % XUSER_MAX_COUNT;
+            nextProbe = now + 250;
         }
-        WORD down = state.Gamepad.wButtons;
-        WORD edge = down & ~buttons;
-        WORD up = buttons & ~down;
-        buttons = down;
-        if (!active())
-            return;
-        DWORD time = GetTickCount();
-        auto emit = [&](int mask, int key) {
-            if (edge & mask)
-                presses.push_back({key, time, true});
-        };
-        emit(XINPUT_GAMEPAD_DPAD_LEFT, VK_LEFT);
-        emit(XINPUT_GAMEPAD_DPAD_RIGHT, VK_RIGHT);
-        emit(XINPUT_GAMEPAD_DPAD_UP, VK_UP);
-        emit(XINPUT_GAMEPAD_DPAD_DOWN, VK_DOWN);
-        emit(XINPUT_GAMEPAD_START, playing ? 'P' : VK_RETURN);
-        emit(XINPUT_GAMEPAD_BACK, VK_ESCAPE);
-        constexpr int menuKeys[] = {VK_F2, VK_RETURN, 'V', VK_ESCAPE};
-        for (int i = 0; i < 4; ++i) {
-            emit(laneButtons[i], playing ? laneKeys[i] : menuKeys[i]);
-            if (playing && (up & laneButtons[i]) && !laneDown(i))
-                presses.push_back({laneKeys[i], time, true, true});
+        for (DWORD port = 0; port < XUSER_MAX_COUNT; ++port) {
+            if (!xboxPresent[port] && port != probe)
+                continue;
+            XINPUT_STATE state{};
+            xboxPresent[port] = XInputGetState(port, &state) == ERROR_SUCCESS;
+            WORD value = xboxPresent[port] ? state.Gamepad.wButtons : 0;
+            xinput(port, value, GetTickCount(), playing, active(), keyboard());
         }
-        emit(XINPUT_GAMEPAD_LEFT_SHOULDER, 'Q');
-        emit(XINPUT_GAMEPAD_RIGHT_SHOULDER, 'E');
+    }
+    void scanPads(bool playing, DWORD time) {
+        if (!rawEnabled)
+            return;
+        UINT count = 0;
+        if (GetRawInputDeviceList(nullptr, &count, sizeof(RAWINPUTDEVICELIST)) == UINT(-1))
+            return;
+        std::vector<RAWINPUTDEVICELIST> list(count + 1);
+        count = UINT(list.size());
+        auto size = GetRawInputDeviceList(list.data(), &count, sizeof(RAWINPUTDEVICELIST));
+        if (size == UINT(-1)) {
+            rescan = true; // another device arrived during enumeration
+            return;
+        }
+        std::vector<HANDLE> found;
+        for (UINT i = 0; i < size; ++i) {
+            if (list[i].dwType != RIM_TYPEHID)
+                continue;
+            HANDLE device = list[i].hDevice;
+            RID_DEVICE_INFO info{};
+            UINT bytes = info.cbSize = sizeof(info);
+            if (GetRawInputDeviceInfoW(device, RIDI_DEVICEINFO, &info, &bytes) == UINT(-1))
+                continue;
+            auto& hid = info.hid;
+            if (hid.usUsagePage == 1 && (hid.usUsage == 4 || hid.usUsage == 5) &&
+                attach(uintptr_t(device), hid.dwVendorId, hid.dwProductId))
+                found.push_back(device);
+        }
+        for (HANDLE old : rawPads)
+            if (std::find(found.begin(), found.end(), old) == found.end())
+                detach(uintptr_t(old), time, playing, active(), keyboard());
+        rawPads.swap(found);
+    }
+    void rawInput(const MSG& m, bool playing) {
+        UINT bytes = 0;
+        auto handle = reinterpret_cast<HRAWINPUT>(m.lParam);
+        constexpr UINT header = sizeof(RAWINPUTHEADER);
+        constexpr UINT prefix = offsetof(RAWINPUT, data) + offsetof(RAWHID, bRawData);
+        if (!dualSenseConnected() || GetRawInputData(handle, RID_INPUT, nullptr, &bytes, header) != 0 ||
+            bytes < prefix || bytes > 65536)
+            return;
+        rawBuffer.resize((bytes + sizeof(uintptr_t) - 1) / sizeof(uintptr_t));
+        UINT got = GetRawInputData(handle, RID_INPUT, rawBuffer.data(), &bytes, header);
+        if (got == UINT(-1) || got < prefix || got > rawBuffer.size() * sizeof(uintptr_t))
+            return;
+        auto* raw = reinterpret_cast<const RAWINPUT*>(rawBuffer.data());
+        if (raw->header.dwType != RIM_TYPEHID)
+            return;
+        const auto& hid = raw->data.hid;
+        if (!hid.dwSizeHid || hid.dwCount > (got - prefix) / hid.dwSizeHid)
+            return;
+        bool foreground = active() && GET_RAWINPUT_CODE_WPARAM(m.wParam) == RIM_INPUT;
+        auto keys = keyboard();
+        auto data = reinterpret_cast<const uint8_t*>(rawBuffer.data()) + prefix;
+        for (DWORD i = 0; i < hid.dwCount; ++i)
+            report(uintptr_t(raw->header.hDevice), data + i * hid.dwSizeHid, hid.dwSizeHid, m.time, playing,
+                   foreground, keys);
     }
 
   public:
-    static constexpr char laneKeys[] = "DFJK";
-    static constexpr WORD laneButtons[] = {XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_Y,
-                                           XINPUT_GAMEPAD_B};
-    bool laneDown(int lane) const {
-        return (buttons & laneButtons[lane]) || (GetKeyState(laneKeys[lane]) & 0x8000);
-    }
+    bool laneDown(int lane) const { return Input::laneDown(lane) || (GetKeyState(laneKeys[lane]) & 0x8000); }
     bool landscape = true;
     HWND window = nullptr;
     HDC dc = nullptr;
     bool changed = false, quit = false;
-    std::vector<Press> presses;
     std::optional<glm::vec2> click;
     std::vector<std::filesystem::path> dropped;
     bool active() const {
@@ -151,9 +200,7 @@ class Host {
     int lean() const {
         if (!active())
             return 0;
-        int right = (buttons & XINPUT_GAMEPAD_RIGHT_SHOULDER) || (GetKeyState('E') & 0x8000);
-        int left = (buttons & XINPUT_GAMEPAD_LEFT_SHOULDER) || (GetKeyState('Q') & 0x8000);
-        return 25 * (right - left);
+        return manualLean(GetKeyState('Q') & 0x8000, GetKeyState('E') & 0x8000);
     }
     void open(HINSTANCE instance, HMONITOR monitor) {
         WNDCLASSW wc{};
@@ -180,6 +227,11 @@ class Host {
         if (!window)
             throw std::runtime_error("Cannot create window");
         DragAcceptFiles(window, TRUE);
+        // Only foreground joystick/gamepad reports. Keyboard and mouse
+        // continue through the ordinary window message queue.
+        RAWINPUTDEVICE pads[] = {{1, 4, RIDEV_DEVNOTIFY, window}, {1, 5, RIDEV_DEVNOTIFY, window}};
+        rawEnabled = RegisterRawInputDevices(pads, 2, sizeof(RAWINPUTDEVICE)) != FALSE;
+        rescan = true;
         dc = GetDC(window);
         context();
         ShowWindow(window, SW_SHOW);
@@ -189,10 +241,18 @@ class Host {
         presses.clear();
         click.reset();
         dropped.clear();
+        if (std::exchange(rescan, false))
+            scanPads(playing, GetTickCount());
         MSG m;
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
             if (m.message == WM_QUIT)
                 quit = true;
+            if (m.hwnd == window && m.message == WM_INPUT_DEVICE_CHANGE) {
+                scanPads(playing, m.time);
+                continue;
+            }
+            if (m.hwnd == window && m.message == WM_INPUT)
+                rawInput(m, playing); // DispatchMessage still calls DefWindowProc for cleanup.
             if (!playing && m.hwnd == window && m.message == WM_LBUTTONDOWN) {
                 POINT p{short(LOWORD(m.lParam)), short(HIWORD(m.lParam))};
                 // Menu buttons are at z = 0, fixed on the panel even as the
@@ -210,7 +270,12 @@ class Host {
             }
             if ((m.message == WM_KEYDOWN || (m.message == WM_SYSKEYDOWN && m.wParam == VK_F10)) &&
                 !(m.lParam & (1L << 30))) {
-                presses.push_back({int(m.wParam), m.time});
+                bool duplicate = false;
+                if (playing)
+                    for (int i = 0; i < 4; ++i)
+                        duplicate |= m.wParam == WPARAM(laneKeys[i]) && Input::laneDown(i);
+                if (!duplicate)
+                    presses.push_back({int(m.wParam), m.time});
                 continue;
             }
             TranslateMessage(&m);
