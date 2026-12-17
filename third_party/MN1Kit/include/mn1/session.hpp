@@ -41,6 +41,8 @@ public:
     // scene in draw. Do not change the WGL context or present the XR texture.
     Frame frame(const std::function<void(const Eye&)>& draw);
     // Call between frames after WM_DISPLAYCHANGE. Reopen if routes changed.
+    // While a wait is outstanding, continue pumping frame() before reconnecting.
+    bool waitPending() const;
     bool routesChanged();
     void recenter();
 };

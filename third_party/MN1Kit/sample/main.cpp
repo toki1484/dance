@@ -49,7 +49,10 @@ int run(HINSTANCE instance){
     while(host.pump()){
         if(std::exchange(host.logRequested,false)){
             log.flush();
-            ShellExecuteW(nullptr,L"open",L"notepad.exe",(L"\""+path.wstring()+L"\"").c_str(),nullptr,SW_SHOW);
+            wchar_t system[MAX_PATH];
+            const UINT length=GetSystemDirectoryW(system,MAX_PATH);
+            if(length && length<MAX_PATH)
+                ShellExecuteW(nullptr,L"open",(std::filesystem::path(system)/L"notepad.exe").c_str(),(L"\""+path.wstring()+L"\"").c_str(),nullptr,SW_SHOW);
         }
 
         // A separate, monocular PC drawing. Only this surface uses SwapBuffers.
@@ -65,7 +68,8 @@ int run(HINSTANCE instance){
         try{
             if(std::exchange(host.changed,false) && (!session || session->routesChanged()))
                 host.retry=true;
-            if(std::exchange(host.retry,false)){
+            if(host.retry && (!session || !session->waitPending())){
+                host.retry=false;
                 session.reset();
                 log<<"Opening MN1"<<std::endl;
 #ifdef ORBIT_MN1_CHECK

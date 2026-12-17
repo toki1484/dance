@@ -1,4 +1,4 @@
-#include "avatar_library.hpp"
+#include "avatar/avatar_library.hpp"
 #include <cassert>
 #include <chrono>
 #include <sstream>
@@ -14,6 +14,7 @@ struct Fixture {
         if (!fs::create_directory(root))
             throw std::runtime_error("Cannot create test directory");
         fs::create_directories(root / "game/avatars");
+        fs::create_directories(root / "game/assets");
         fs::current_path(root / "game");
     }
     ~Fixture() {
@@ -29,6 +30,7 @@ int main() {
     const auto xyna = fs::path("avatars/XYNA-avatar_v1.0.0.zip");
     const auto base = fs::path("avatars/default.vrm");
     std::ofstream(mine) << "personal";
+    std::ofstream("assets/Seren.vrm") << "bundled";
     std::ofstream(xyna) << "archive";
     std::ofstream(base) << "automatic";
     std::ofstream("avatars/no.zip") << "unrelated";
@@ -47,6 +49,21 @@ int main() {
     assert(models.add(fs::absolute("assets/Seren.vrm")) == 1);
     assert(models.add(fs::absolute("avatars/no.zip")) < 0);
     assert(models.add("../untrusted.vrm") < 0);
+    assert(models.add(fs::absolute("avatars/directory.vrm")) < 0);
+#ifdef _WIN32
+    static_assert(!storage::localDrive(DRIVE_REMOTE) && !storage::localDrive(DRIVE_NO_ROOT_DIR));
+    static_assert(!storage::localDrive(DRIVE_UNKNOWN) && storage::localDrive(DRIVE_FIXED));
+#else
+    // Both an individual link and a directory link must be rejected before
+    // the loader runs, even if the file behind the link exists.
+    fs::create_symlink(mine, "avatars/link.vrm");
+    fs::create_directory_symlink(fixture.root, "redirected");
+    const auto link = fs::absolute("avatars/link.vrm");
+    const auto redirected = fs::absolute("redirected") / mine.filename();
+    assert(models.add(link) < 0 && models.add(redirected) < 0);
+    assert(startup(link.generic_u8string(), xyna).count() == 5);
+    assert(startup(redirected.generic_u8string(), xyna).count() == 5);
+#endif
     assert(models.add(mine) == 5);
     assert(models.add(fixture.root / "game" / ".." / mine.filename()) == 5);
 

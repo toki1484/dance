@@ -1,5 +1,5 @@
-#include "dualsense.hpp"
-#include "game.hpp"
+#include "input/dualsense.hpp"
+#include "game/game.hpp"
 #include <cassert>
 #include <iostream>
 #include <string_view>
@@ -16,6 +16,8 @@ constexpr Layout usb{1, 64, 8}, basic{1, 10, 5}, padded{1, 78, 5}, enhanced{0x31
 // Windows supplies report ID at byte zero. Include nonzero stick, trigger
 // and sequence fields so reading a button from the wrong offset fails.
 struct Fixture : Input {
+    using Input::finishPump;
+    using Input::queuePress;
     Layout layout;
     explicit Fixture(Layout format) : layout(format) {
         assert(attach(pad, 0x054c, 0x0ce6));
@@ -53,6 +55,9 @@ void menus(Layout layout) {
     menu(0x48, 0, 0x1b);
     menu(8, 0x10, 0x1b);
     menu(8, 0x20, 0x0d);
+    menu(0x48, 0x10, 0x1b); // Create + circle must not also exit after dismissing help
+    menu(0x28, 0x20, 0x0d); // Options + cross must not also start a song
+    menu(8, 3, 'Q');        // L1 + R1 switch the library once
     menu(8, 1, 'Q');
     menu(8, 2, 'E');
     menu(0, 0, 0x26);
@@ -77,6 +82,31 @@ void menus(Layout layout) {
     assert(f.manualLean() == 25);
     f.send(8);
     assert(f.manualLean() == 0);
+}
+
+void menuSources() {
+    Fixture f(usb);
+    f.send(8, 1, false, 101);
+    f.send(8, 3, false, 102);
+    f.queuePress({0x09, 103}, false); // Tab in the same pump
+    assert(f.presses.size() == 1 && f.presses.front().time == 101);
+    f.expect('Q');
+    f.queuePress({0x1b, 200}, false);
+    f.send(0x48, 0, false, 201);
+    f.send(8, 0, false, 202);
+    assert(f.presses.size() == 1 && !f.presses.front().controller);
+    f.presses.clear();
+    f.xinput(1, options | cross, 300, false, true);
+    f.expect(0x0d, false, false);
+    f.xinput(1, 0, 301, false, true);
+    f.xinput(1, cross, 302, false, true);
+    f.expect(0x0d, false, false); // next pump accepts the same action again
+    f.xinput(1, 0, 303, false, true);
+    f.send(0x18, 0, true, 400);
+    f.send(8, 0, true, 420);
+    f.send(0x18, 0, true, 455);
+    assert(f.presses.size() == 3 && !f.presses[0].released && f.presses[1].released &&
+           !f.presses[2].released); // repeated gameplay strikes in a single pump
 }
 
 void gameplay(Layout layout) {
@@ -146,6 +176,10 @@ void routing() {
     f.send(0x48, 0, true, 155, false);
     f.send(0x48, 0, true, 156);
     assert(f.presses.empty() && f.laneDown(3)); // resume reads current hold
+    f.finishPump();
+    assert(f.lostFocus); // focus lost and regained within one pump
+    f.finishPump();
+    assert(!f.lostFocus);
     f.send(8, 0, true, 157, true, pad, circle);
     assert(f.presses.empty()); // physical keyboard still has K down
 
@@ -162,6 +196,52 @@ void routing() {
     f.xinput(0, 0, 215, true, true);
     assert(f.presses.empty());
 }
+
+void independentHolds() {
+    Fixture f(usb);
+    f.xinput(0, square, 10, true, true);
+    f.expect('D', false, false);
+    f.send(0x18, 0, true, 20);
+    f.xinput(0, square, 21, true, true);
+    f.xinput(2, square, 22, true, true); // a separate virtual port echoes the Sony press
+    f.send(8, 0, true, 30);
+    assert(f.presses.empty() && f.laneDown(0));
+    f.xinput(0, 0, 70, true, true);
+    f.expect('D', true, false); // virtual port cannot extend the physical hold
+    f.xinput(2, 0, 75, true, true);
+    assert(f.presses.empty() && !f.laneDown(0));
+
+    f.send(0x28, 0, true, 100);
+    f.expect('F');
+    f.xinput(3, cross, 300, true, true); // independent pad joined well after the Sony press
+    f.detach(pad, 350, true, true);
+    assert(f.presses.empty() && f.laneDown(1));
+    f.xinput(3, 0, 360, true, true);
+    f.expect('F', true, false);
+
+    assert(f.attach(pad, 0x054c, 0x0ce6));
+    f.xinput(1, circle, 400, true, true);
+    f.expect('K', false, false);
+    f.send(0x48, 0, true, 410);
+    f.xinput(1, 0, 420, true, true); // Xbox unplugged while Sony is held
+    assert(f.presses.empty() && f.laneDown(3));
+    f.send(8, 0, true, 430);
+    f.expect('K', true);
+
+    // The 50 ms echo window also spans the Windows message clock rollover.
+    f.send(0x88, 0, true, UINT32_MAX - 20);
+    f.expect('J');
+    f.send(8, 0, true, UINT32_MAX - 10);
+    f.expect('J', true);
+    f.xinput(0, triangle, 38, true, true); // +49 ms
+    assert(f.presses.empty() && !f.laneDown(2));
+    f.xinput(1, triangle, 39, true, true); // +50 ms on another port
+    f.expect('J', false, false);
+    f.xinput(0, 0, 40, true, true);
+    assert(f.presses.empty() && f.laneDown(2));
+    f.xinput(1, 0, 41, true, true);
+    f.expect('J', true, false);
+}
 } // namespace
 
 int main() {
@@ -176,6 +256,8 @@ int main() {
     bytes[0] = 1;
     bytes[8] = 0x0f;
     assert(!dualsense::decode(bytes.data(), 64) && !dualsense::decode(bytes.data(), 9));
+    menuSources();
     routing();
+    independentHolds();
     std::cout << "DualSense USB, Bluetooth, menu, holds, chords, focus, hotplug and XInput passed\n";
 }

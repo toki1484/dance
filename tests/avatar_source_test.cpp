@@ -1,6 +1,6 @@
 // Optional integration test. Pass the original XYNA archive as argv[1].
 // No fixture is distributed and no files are extracted.
-#include "avatar_source.hpp"
+#include "avatar/avatar_source.hpp"
 #include <iostream>
 
 static void expect(bool condition) {

@@ -1,4 +1,8 @@
-#include "music_library.hpp"
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include "audio/music_import.hpp"
+#include <thread>
 #include <cassert>
 #include <chrono>
 #include <sstream>
@@ -31,6 +35,11 @@ static void checkLibrary() {
     std::ofstream(external) << "original";
     std::ofstream(music / "cover.jpg") << "unrelated";
 
+#ifndef _WIN32
+    fs::create_symlink(external, music / "link.flac");
+    fs::create_directory_symlink(music, dir.root / "alias");
+    assert(!storage::isLocal(dir.root / "alias" / song.filename()));
+#endif
     Library lib;
     std::istringstream empty;
     lib.restore(music, empty);
@@ -80,6 +89,14 @@ static void checkTrack() {
     library.track = std::make_unique<Track>(pcm);
     const Track& track = *library.track;
     const auto& audio = *track.audio;
+    // Decoded recordings carry spare capacity. Prepending count-in and
+    // appending silence should preserve that allocation, even on long songs.
+    auto reserved = pcm;
+    reserved.reserve(reserved.size() + localmusic::playbackMargin);
+    auto storage = reserved.data();
+    Track reused(std::move(reserved));
+    assert(reused.audio->data() == storage);
+    assert(*reused.audio == audio && reused.key == track.key);
     auto at = [&](int beat) { return 2 * std::lround(beat * rate * 60. / track.analysis.bpm); };
     assert(audio.size() >= at(4) + pcm.size() + 2 * rate);
     for (int i = 0; i < 4; ++i)
@@ -148,7 +165,63 @@ static void checkTrack() {
     assert(!g.over() && g.hp == 100 && g.notes.size() == chart(7).size());
 }
 
+static void checkWorker() {
+    using namespace localmusic;
+    Library lib;
+    lib.files = {"private-user/path-to-song.wav", "other.flac"};
+    lib.select(0);
+    std::ostringstream logs;
+    Importer importer;
+    int launches = 0;
+    using Job = std::future<std::unique_ptr<Track>>;
+    auto cannotLaunch = [&](const fs::path&, auto) -> Job {
+        ++launches;
+        throw std::runtime_error("private-user");
+    };
+    lib.queued = true;
+    importer.update(lib, logs, cannotLaunch);
+    importer.update(lib, logs, cannotLaunch);
+    assert(launches == 1 && lib.failed && !lib.queued);
+    lib.select(0);
+
+    std::promise<std::unique_ptr<Track>> obsolete;
+    auto suspended = [&](const fs::path&, auto) { return obsolete.get_future(); };
+    importer.update(lib, logs, suspended);
+    auto token = lib.pending.lock();
+    assert(token && !token->stopped());
+    lib.select(1);
+    assert(token->stopped());
+    lib.select(0); // reselecting the same name still requires a fresh decode
+    obsolete.set_exception(std::make_exception_ptr(std::runtime_error("stale private-user")));
+    std::promise<std::unique_ptr<Track>> missing;
+    auto retry = [&](const fs::path&, auto) { return missing.get_future(); };
+    importer.update(lib, logs, retry);
+    assert(!lib.failed && lib.pending.lock() != token);
+    missing.set_exception(std::make_exception_ptr(fs::filesystem_error(
+        "missing", lib.files[0], std::make_error_code(std::errc::no_such_file_or_directory))));
+    importer.update(lib, logs, retry);
+    assert(lib.failed && !lib.track);
+    assert(logs.str().find("private-user") == std::string::npos);
+    assert(logs.str().find("Cannot access local file") != std::string::npos);
+
+    lib.select(1);
+    auto slow = [](const fs::path&, auto stop) {
+        return std::async(std::launch::async, [stop]() -> std::unique_ptr<Track> {
+            for (int n = 0; n < 2000; ++n) {
+                stop->check();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return nullptr;
+        });
+    };
+    importer.update(lib, logs, slow);
+    auto running = lib.pending.lock();
+    importer.cancel();
+    assert(running && running->stopped());
+}
+
 int main() {
+    checkWorker();
     checkLibrary();
     checkTrack();
 }

@@ -1,4 +1,4 @@
-#include "game.hpp"
+#include "game/game.hpp"
 #include <cassert>
 
 int main() {
@@ -39,4 +39,15 @@ int main() {
     g.notes.clear();
     g.tick(12, -18);
     assert(g.bonus == 1 && !g.home);
+
+    // Tracking loss and reacquisition can both happen with the clock paused.
+    for (bool manual : {false, true}) {
+        Game paused;
+        paused.tick(12, -18, true, manual ? -25 : 0);
+        assert(paused.home == 16);
+        paused.loseTracking();
+        paused.tick(16, 0, true);
+        assert(paused.bonus == 1 && paused.returns == int(manual));
+        assert(paused.score == (manual ? 2000 : 1500));
+    }
 }

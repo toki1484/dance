@@ -1,6 +1,6 @@
 遊びたい曲の音声ファイルをこのフォルダーに入れて、OrbitPop.exe を起動します。
-選曲中に Tab（ゲームパッドは LB / RB）で「MY MUSIC」に切り替え、
-左右で曲、上下で難易度を選んでから Enter または A で開始します。
+選曲中に Tab（DualSense は L1 / R1、XInput は LB / RB）で「MY MUSIC」に切り替え、
+左右で曲、上下で難易度を選んでから Enter、× または A で開始します。
 
 MP3、WAV、FLAC、OGG（Vorbis）に対応します。
 M4A、AAC、WMA は Windows の対応コーデックが必要です。

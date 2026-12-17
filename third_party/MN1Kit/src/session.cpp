@@ -129,6 +129,7 @@ Frame Session::frame(const std::function<void(const Eye&)>& draw){
     Restore guard;
     return impl->step(draw);
 }
+bool Session::waitPending() const {return impl->xr.waitPending();}
 bool Session::routesChanged(){return impl->screens.refresh();}
 void Session::recenter(){impl->xr.recenter();}
 }

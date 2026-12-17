@@ -1,7 +1,7 @@
 // Optional headless EGL integration test, plus deterministic gameplay capture.
 // The game executable has no auto-play path.
-#include "stage.hpp"
-#include "synth.hpp"
+#include "render/stage.hpp"
+#include "audio/synth.hpp"
 #include <mn1/target.hpp>
 #include <EGL/egl.h>
 #include <iostream>
@@ -196,6 +196,65 @@ void highwayBounds() {
             }
 }
 
+// Inject allocation failures by substituting individual GL entry points.
+// This exercises rollback on a real context without exhausting GPU memory.
+void avatarGpuTest(Stage& stage, Avatar& dancer, mn1::Target& target, GLuint array, const Eyes& eyes) {
+    auto reject = [&](auto& proc, auto fail) {
+        auto original = proc;
+        proc = fail;
+        bool rejected = false;
+        try {
+            dancer.load("assets/Seren.vrm");
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        proc = original;
+        check(rejected && dancer.melo, "GPU failure replaced the previous avatar");
+    };
+    static auto get = glad_glGetIntegerv;
+    reject(glad_glGetIntegerv, [](GLenum key, GLint* value) {
+        if (key == GL_MAX_TEXTURE_SIZE)
+            *value = 1;
+        else
+            get(key, value);
+    });
+    reject(glad_glGenerateMipmap, [](GLenum) {});
+    static auto allocate = glad_glBufferData;
+    reject(glad_glBufferData, [](GLenum target, GLsizeiptr size, const void* bytes, GLenum usage) {
+        if (target != GL_ELEMENT_ARRAY_BUFFER)
+            allocate(target, size, bytes, usage);
+    });
+
+    // One pose upload, no index updates across left, right and PC draws.
+    static auto transfer = glad_glBufferSubData;
+    static size_t vertices, indices;
+    glad_glBufferSubData = [](GLenum target, GLintptr start, GLsizeiptr size, const void* bytes) {
+        (target == GL_ARRAY_BUFFER ? vertices : indices) += size;
+        transfer(target, start, size, bytes);
+    };
+    Avatar other;
+    other.load("assets/Lumi.vrm");
+    auto size = [](const Avatar& singer) {
+        std::array<size_t, 2> bytes{};
+        for (const auto& part : singer.parts) {
+            bytes[0] += part.batch.vertices.size() * sizeof(Vertex);
+            bytes[1] += part.batch.indices.size() * sizeof(unsigned);
+        }
+        return bytes;
+    };
+    check(indices == size(other)[1], "Static index upload mismatch");
+    for (auto model : {&dancer, &other}) {
+        auto bytes = size(*model);
+        vertices = indices = 0;
+        stage.make(*model, .7f);
+        renderPair(target, array, stage, *model, eyes);
+        stage.render(*model, projection(0));
+        check(vertices == bytes[0] && indices == 0, "Avatar uploaded more than once per frame");
+        std::cerr << "Pose bytes for three views: " << vertices << ", static index bytes: " << bytes[1] << '\n';
+    }
+    glad_glBufferSubData = transfer;
+}
+
 void stereoTest(Stage& stage, Avatar& dancer) {
     highwayBounds();
     mn1::Target target;
@@ -248,9 +307,10 @@ void stereoTest(Stage& stage, Avatar& dancer) {
             }
         }
     }
+    const Eyes centered = {vec3(-32, 0, 400), vec3(32, 0, 400)};
+    avatarGpuTest(stage, dancer, target, array, centered);
     stage.diagnostic = true;
     stage.make(dancer, 0);
-    const Eyes centered = {vec3(-32, 0, 400), vec3(32, 0, 400)};
     auto both = renderPair(target, array, stage, dancer, centered);
     // F1 draws one eye identifier at y=45 mm, visible only in its own slice.
     for (int layer : {0, 1}) {

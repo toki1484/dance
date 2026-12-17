@@ -1,10 +1,109 @@
-#include "game.hpp"
+#include "game/game.hpp"
 #include <cassert>
 #include <iostream>
 #include <limits>
 #include <set>
 
+static void checkDeadlines() {
+    // Supernova HARD: hold K from 8 to 10 and miss F at 9.5. The 75 ms
+    // from 9.8 to 10 spans the miss deadline and the end of the hold.
+    Game base;
+    base.start(9, 2);
+    base.hp = 10;
+    for (const auto& n : base.notes) {
+        if (n.beat >= 9.5)
+            break;
+        base.tick(n.beat + (n.duration ? 0. : .060 / base.seconds(1)), 0);
+        base.press(n.lane);
+    }
+    base.tick(9.8, 0);
+    assert(base.hp == 10 && base.score == 6000 && base.holding(3));
+    for (int hp : {10, 11}) {
+        Game smooth = base, stalled = base;
+        smooth.hp = stalled.hp = hp;
+        smooth.tick(9.9, 0);
+        smooth.tick(10, 0);
+        stalled.tick(10, 0);
+        assert(stalled.failed() == (hp == 10));
+        assert(stalled.hp == (hp == 10 ? 0 : 2) && stalled.score == (hp == 10 ? 6000 : 7000));
+        assert(smooth.beat == stalled.beat && smooth.hp == stalled.hp && smooth.score == stalled.score);
+        assert(smooth.combo == stalled.combo && smooth.live.history == stalled.live.history);
+    }
+
+    // A hold completing exactly at a tap's last playable instant scores first.
+    Game tie;
+    tie.hp = 10;
+    double deadline = 4 + Game::hitWindow * tie.tempo() / 60;
+    tie.notes = {{2, 0, false, deadline - 2}, {4, 1}};
+    tie.tick(2, 0);
+    tie.press(0);
+    tie.tick(5, 0);
+    assert(tie.hp == 1 && tie.score == 1000 && tie.combo == 0);
+}
+
+static void checkRepeatedPresses() {
+    Game g;
+    g.start(9, 2);
+    g.tick(4, 0);
+    g.press(1);
+    g.tick(4 + .030 / g.seconds(1), 0);
+    g.press(1);
+    assert(g.score == 1000 && g.counts[3] == 1 && !g.notes[1].done);
+    g.tick(4.5, 0);
+    g.press(2);
+    g.tick(5, 0);
+    g.press(1);
+    assert(g.score == 3000 && g.counts[3] == 1);
+
+    for (int ms : {130, 131, 189, 190, 191}) {
+        g.start(0);
+        g.tick(4 - ms * .001 / g.seconds(1), 0);
+        g.press(1); // D is the only target in range, F is an extra press
+        assert(g.counts[3] == 1 && g.notes[0].done == (ms == 130));
+    }
+}
+
+static void checkSimultaneousPresses() {
+    // The opening notes of these four songs cover all four lanes.
+    for (int id : {0, 6, 1, 7}) {
+        for (int extra = 0; extra < 4; ++extra) {
+            Game g;
+            g.start(id);
+            int lane = g.notes.front().lane;
+            g.tick(4, 0);
+            g.pressMask((1u << extra) | (1u << lane));
+            assert(g.score == 1000 && g.counts[0] == 1 && g.counts[3] == int(extra != lane));
+        }
+    }
+    for (unsigned extra : {0u, 1u, 4u, 5u}) {
+        Game g;
+        g.notes = {{4, 1}, {4, 3}};
+        g.tick(4, 0);
+        g.pressMask(10u | extra);
+        assert(g.score == 2000 && g.counts[0] == 2);
+        assert(g.counts[3] == int(bool(extra & 1)) + int(bool(extra & 4)));
+    }
+}
+
+static void checkRank() {
+    Game g;
+    g.start(0);
+    assert(g.notes.size() == 120);
+    int previous = 0;
+    for (int cutoff : {55200, 80400, 99600, 112800}) {
+        for (int delta : {-1, 0, 1}) {
+            g.score = cutoff + delta;
+            assert(g.rank() == previous + (delta >= 0));
+        }
+        ++previous;
+    }
+}
+
 int main() {
+    checkDeadlines();
+    checkRepeatedPresses();
+    checkSimultaneousPresses();
+    checkRank();
     for (int i = 0; i < 4; i++) {
         float arrival = Flight::fraction(8, 8);
         assert(Flight::fraction(8 - Flight::flightBeats, 8) == 0 && arrival == 1);

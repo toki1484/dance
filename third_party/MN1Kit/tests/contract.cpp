@@ -11,7 +11,10 @@ void mock_select(const char*, const char*, int, bool, bool, bool);
 void mock_verify_selection(int);
 void mock_active_area(int, int, int, bool, bool, XrResult, bool);
 void mock_sony_mn1(bool, bool);
+void mock_block_frame(bool);
 void mock_wait_timeout();
+void mock_stalled_image();
+void mock_verify_stall();
 void mock_inverted_start();
 void mock_viewer(float, float, float);
 void mock_paint(unsigned, int, int, int, int);
@@ -60,6 +63,22 @@ void noArray() {
     }
 }
 
+void stalledImage() {
+    mock_active_area(2160, 2160, 1080, true, false, XR_SUCCESS, false);
+    mock_sony_mn1(false, false);
+    mock_stalled_image();
+    std::ostringstream log;
+    try {
+        Display display(log);
+        openArray(display);
+        display.step({}, [](const Eye&) { REQUIRE(false); });
+        REQUIRE(false);
+    } catch (const XrFailure& error) {
+        REQUIRE(error.code == XR_TIMEOUT_EXPIRED);
+    }
+    mock_verify_stall();
+}
+
 enum class Start { Normal, Reversed, RejectedLayer };
 
 void session(int height, int maxWidth, Start start) {
@@ -98,8 +117,16 @@ void session(int height, int maxWidth, Start start) {
             mock_paint(eye.texture, eye.layer, eye.x, eye.viewWidth, eye.viewHeight);
             ++draws;
         };
+        if (start == Start::Normal) {
+            mock_block_frame(true);
+            REQUIRE(display.step({}, draw) && display.waitPending() && !draws);
+            REQUIRE(display.step({}, draw) && display.waitPending() && !draws);
+            mock_block_frame(false);
+        }
         try {
-            REQUIRE(display.step({}, draw));
+            do {
+                REQUIRE(display.step({}, draw));
+            } while (display.waitPending());
             REQUIRE(!rejected && display.reversedPair == reversed);
         } catch (const XrFailure& error) {
             REQUIRE(rejected && error.code == XR_ERROR_LAYER_INVALID);
@@ -120,6 +147,7 @@ void session(int height, int maxWidth, Start start) {
 int main() {
     wrongTarget();
     noArray();
+    stalledImage(); // Exercise teardown and reopening a healthy session.
     session(2160, 1080, Start::Normal);
     session(1440, 4096, Start::Normal); // 4K signal, different recommendation.
     session(2160, 1080, Start::Reversed);

@@ -1,5 +1,5 @@
-#include "local_chart.hpp"
-#include "synth.hpp"
+#include "audio/local_chart.hpp"
+#include "audio/synth.hpp"
 #include <iostream>
 
 namespace {
@@ -76,6 +76,13 @@ void aligned(const Analysis& a, const std::vector<double>& times) {
 } // namespace
 
 int main() {
+    localmusic::Cancellation cancelled;
+    cancelled.cancel();
+    try {
+        localmusic::analyze(PCM(2 * rate * 3), cancelled);
+        throw std::runtime_error("Analysis ignored cancellation");
+    } catch (const localmusic::Cancelled&) {
+    }
     rejected({});
     rejected(PCM(4 * rate, 100));
     rejected(PCM(6 * rate));

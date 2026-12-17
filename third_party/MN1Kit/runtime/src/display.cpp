@@ -97,6 +97,7 @@ mat4 Optics::legacyMM() const {
            glm::translate(mat4(1),vec3(0,-1.03f,0));
 }
 Display::~Display(){
+    pacing.stop();
     if(rightChain)xrDestroySwapchain(rightChain);
     if(chain) xrDestroySwapchain(chain);
     if(space) xrDestroySpace(space);
@@ -645,7 +646,8 @@ bool Display::validatePanel(XrTime time){
     return true;
 }
 bool Display::step(const Optics& settings,const std::function<void(const Eye&)>& draw){
-    for(;;){
+    // Do not poll or end a session during an outstanding wait.
+    while(!pacing.pending()){
         XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
         auto rc=xrPollEvent(instance,&event);
         if(rc==XR_EVENT_UNAVAILABLE)break;
@@ -668,9 +670,13 @@ bool Display::step(const Optics& settings,const std::function<void(const Eye&)>&
         }else if(s==XR_SESSION_STATE_EXITING || s==XR_SESSION_STATE_LOSS_PENDING)return false;
     }
     if(!running)return true;
-    XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState state{XR_TYPE_FRAME_STATE};
-    XR(xrWaitFrame(session,&wait,&state));
+    XrResult waitResult{};
+    if(!pacing.next(session,state,waitResult)){
+        tracking=false;
+        return true;
+    }
+    check(waitResult,"xrWaitFrame");
     XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};
     XR(xrBeginFrame(session,&begin));
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
@@ -773,13 +779,18 @@ bool Display::step(const Optics& settings,const std::function<void(const Eye&)>&
             bool ready[2]{};
             XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
             XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-            wi.timeout=XR_INFINITE_DURATION;
+            // One short retry accommodates a transient compositor delay.
+            // After a timeout the image is still acquired but NOT writable
+            // or releasable. End with no layers and discard this session.
+            wi.timeout=50000000; // 50 ms in OpenXR nanoseconds
             XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             try{
                 for(int slot=0;slot<slots;++slot){
                     XR(xrAcquireSwapchainImage(handles[slot],&ai,&indices[slot]));
-                    XrResult waited;
-                    do{waited=xrWaitSwapchainImage(handles[slot],&wi);}while(waited==XR_TIMEOUT_EXPIRED);
+                    XrResult waited=xrWaitSwapchainImage(handles[slot],&wi);
+                    if(waited==XR_TIMEOUT_EXPIRED)waited=xrWaitSwapchainImage(handles[slot],&wi);
+                    if(waited==XR_TIMEOUT_EXPIRED)
+                        throw XrFailure(waited,"xrWaitSwapchainImage timed out twice");
                     check(waited,"xrWaitSwapchainImage");
                     ready[slot]=true;
                 }

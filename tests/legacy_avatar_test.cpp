@@ -1,4 +1,4 @@
-#include "avatar.hpp"
+#include "avatar/avatar.hpp"
 #include <nlohmann/json.hpp>
 #include <cassert>
 #include <chrono>

@@ -7,6 +7,9 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <algorithm>
+#include <atomic>
+#include <thread>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +20,7 @@ namespace {
     std::fprintf(stderr, "%s:%d: mock XR check failed: %s\n",__FILE__,__LINE__,#cond); \
     std::abort(); } } while(false)
 
+std::atomic<bool> blockFrame{false};
 constexpr XrViewConfigurationType stereo=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 constexpr int64_t srgb=0x8C43; // GL_SRGB8_ALPHA8
 constexpr int64_t rgba=0x8058; // GL_RGBA8
@@ -43,6 +47,8 @@ struct ActiveArea {
     int arrayAttempts=0;
     int maxEyeHeight=2160;
     bool waitTimeout=false,fullPortrait=false;
+    bool stalled=false;
+    int stalledWaits=0;
     int srdWidth=0,srdRectLimit[2]{},srdCreates=0;
     bool generic=false,sonyRuntime=false,reverseOrder=false;
     bool enabled()const{return signal!=0;}
@@ -274,9 +280,19 @@ void mock_limit_eye(int height){
     CHECK(area.enabled() && !instanceLive);
     area.maxEyeHeight=height;
 }
+void mock_block_frame(bool block){blockFrame=block;}
 void mock_wait_timeout(){
     CHECK(area.enabled() && !instanceLive);
     area.waitTimeout=true;
+}
+void mock_stalled_image(){
+    CHECK(area.layers() && !instanceLive);
+    area.stalled=true;
+}
+void mock_verify_stall(){
+    CHECK(area.stalled && area.stalledWaits==2 && frames==1 && !rendered);
+    CHECK(!instanceLive && !sessionLive && !spaceLive && !chainLive && phase==Idle);
+    frames=0; // Permit a new session after the timed-out one was discarded.
 }
 void mock_paint(unsigned texture,int layer,int x,int width,int height){
     CHECK(phase==Writable && drawCount<2);
@@ -566,6 +582,11 @@ XrResult xrBeginSession(XrSession h,const XrSessionBeginInfo* info) {
 XrResult xrWaitFrame(XrSession h,const XrFrameWaitInfo*,XrFrameState* out) {
     CHECK(h==session && started && phase==Idle && frames<selection.frameCount);
     CHECK(out->type==XR_TYPE_FRAME_STATE);
+    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+    while(blockFrame){
+        CHECK(std::chrono::steady_clock::now()<deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     out->predictedDisplayTime=(frames+1)*period;
     out->predictedDisplayPeriod=period;
     out->shouldRender=frames!=1;
@@ -608,9 +629,14 @@ XrResult xrAcquireSwapchainImage(XrSwapchain h,const XrSwapchainImageAcquireInfo
     phase=Acquired;
     return XR_SUCCESS;
 }
-XrResult xrWaitSwapchainImage(XrSwapchain h,const XrSwapchainImageWaitInfo*) {
+XrResult xrWaitSwapchainImage(XrSwapchain h,const XrSwapchainImageWaitInfo* info) {
     const bool right=h==rightChain;
     CHECK(right?separate.rightLive && phase==RightAcquired:h==chain && phase==Acquired);
+    CHECK(info && info->timeout>0 && info->timeout<=50000000);
+    if(area.stalled){
+        CHECK(++area.stalledWaits<=2);
+        return XR_TIMEOUT_EXPIRED;
+    }
     auto& timeout=right?separate.waitTimeout:area.waitTimeout;
     if(timeout){
         timeout=false;
@@ -634,7 +660,9 @@ XrResult xrReleaseSwapchainImage(XrSwapchain h,const XrSwapchainImageReleaseInfo
 XrResult xrEndFrame(XrSession h,const XrFrameEndInfo* info) {
     CHECK(h==session && info->displayTime==(frames+1)*period && info->environmentBlendMode==compat.blend());
     // A reversed pair must be held even when the array-size fixture is active.
-    if (frames==1 || (panel.reversed && frames==0) || (selection.enabled && info->layerCount==0)) {
+    if(area.stalled){
+        CHECK(phase==Acquired && drawCount==0 && info->layerCount==0);
+    } else if (frames==1 || (panel.reversed && frames==0) || (selection.enabled && info->layerCount==0)) {
         CHECK(phase==Begun && info->layerCount==0);
     } else {
         CHECK(phase==Released && located && info->layerCount==1 && info->layers[0]);

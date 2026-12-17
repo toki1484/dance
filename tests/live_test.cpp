@@ -1,4 +1,4 @@
-#include "game.hpp"
+#include "game/game.hpp"
 #include <cassert>
 #include <cmath>
 int main() {
@@ -44,4 +44,15 @@ int main() {
         assert(g.live.power(g.beat) >= 0 && g.live.power(g.beat) <= 1);
     }
     assert(g.live.samples == 16 && g.live.hits == 12 && g.live.level == 2);
+
+    LiveMeter result;
+    assert(result.overallLabel() == "0%");
+    for (int i = 0; i < 203; ++i)
+        result.record(0, i);
+    assert(result.overallLabel() == "100%");
+    result.record(3, 203);
+    assert(result.overallLabel() == "99.5%");
+    for (int i = 204; i < 5000; ++i)
+        result.record(0, i);
+    assert(result.overallLabel() == "99.9%");
 }

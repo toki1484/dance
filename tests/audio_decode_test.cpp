@@ -1,4 +1,5 @@
-#include "audio_decode.hpp"
+#include "audio/audio_decode.hpp"
+#include "audio/audio_timeline.hpp"
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -65,12 +66,52 @@ static void reject(const fs::path& path) {
     throw std::runtime_error("Invalid audio was accepted");
 }
 
+static void checkTimeline() {
+    constexpr int second = 10000000, count = 44100 * 2;
+    Timeline clock;
+    std::vector<int16_t> pcm;
+    clock.position(pcm, second, false); // one second of leading silence
+    assert(pcm.size() == count && pcm.back() == 0);
+    pcm.resize(2 * count, 1234);
+    clock.position(pcm, 2 * second, true);
+    clock.position(pcm, 3 * second, false); // missing packet interval
+    assert(pcm.size() == 3 * count && pcm[2 * count - 1] == 1234 && pcm[2 * count] == 0);
+    pcm.resize(4 * count, 4567);
+    clock.position(pcm, 4 * second, true);
+    clock.finish(pcm, 5 * second); // explicit trailing stream gap
+    assert(pcm.size() == 5 * count && pcm.back() == 0);
+    auto invalid = [](auto run) {
+        try {
+            run();
+        } catch (const AudioError&) {
+            return;
+        }
+        throw std::runtime_error("Accepted invalid audio timeline");
+    };
+    invalid([&] { clock.position(pcm, 2 * second, false); });
+    invalid([&] { clock.position(pcm, int64_t(1201) * second, false); });
+    Timeline early;
+    invalid([&] { early.finish(pcm, 9 * second); }); // unexpected premature end
+    std::vector<int16_t> preRoll;
+    early.position(preRoll, -second / 50, false);
+    assert(preRoll.empty());
+}
+
 int main(int argc, char** argv) {
+    checkTimeline();
     TestDirectory dir;
     auto song = dir.root / fs::u8path(u8"音楽テスト.WaV");
     wav(song, 44100, 2, 44100);
     assert(supported(song));
+    Cancellation cancelled;
+    cancelled.cancel();
+    try {
+        decode(song, cancelled);
+        throw std::runtime_error("Decode ignored cancellation");
+    } catch (const Cancelled&) {
+    }
     auto pcm = decode(song);
+    assert(pcm.capacity() >= pcm.size() + playbackMargin);
     assert(pcm.size() == 44100 * 2);
     for (size_t i = 0; i < pcm.size(); i += 2)
         assert(pcm[i] == 1200 && pcm[i + 1] == -900);
@@ -99,6 +140,7 @@ int main(int argc, char** argv) {
     // at 48 kHz encoded into each supported format by an independent encoder.
     for (int i = 1; i < argc; ++i) {
         auto mono = decode(argv[i]);
+        assert(mono.capacity() >= mono.size() + playbackMargin);
         assert(mono.size() == 2 * 44100 * 2);
         assert(*std::max_element(mono.begin(), mono.end()) > 100);
         for (size_t j = 0; j < mono.size(); j += 2)

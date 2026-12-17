@@ -9,11 +9,21 @@
 *.user
 __pycache__/
 
-# Keep personal avatars out of the distribution.
-/avatars/*.[vV][rR][mM]
-/avatars/*.[zZ][iI][pP]
-/*[xX][yY][nN][aA]-avatar_*
-
-# Only distribute the instructions for adding personal songs.
+# The distribution contains only the three original models and no user media.
+*.[vV][rR][mM]
+*.[zZ][iI][pP]
+!/assets/Lumi.vrm
+!/assets/Melo.vrm
+!/assets/Seren.vrm
+/avatars/*
+!/avatars/README.txt
 /Music/*
 !/Music/README.txt
+*.[wW][aA][vV]
+*.[fF][lL][aA][cC]
+*.[mM]4[aA]
+*.[mM][pP]3
+*.[aA][aA][cC]
+*.[oO][gG][gG]
+*.[wW][mM][aA]
+*.ppm

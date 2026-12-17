@@ -13,6 +13,7 @@
 #define XR_USE_GRAPHICS_API_OPENGL
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#include "frame_wait.hpp"
 #include <functional>
 #include <ostream>
 #include <stdexcept>
@@ -51,6 +52,7 @@ struct XrFailure : std::runtime_error {
 };
 class XrD3D;
 class Display {
+    FrameWait pacing;
     std::shared_ptr<XrD3D> d3d;
     bool hasD3D=false;
     Graphics alternate=Graphics::Auto;
@@ -127,6 +129,7 @@ public:
     bool layered()const{return layers;}
     int eyeWidth()const{return rect[0].extent.width;}
     int eyeHeight()const{return rect[0].extent.height;}
+    bool waitPending(){return pacing.pending();}
     bool step(const Optics&, const std::function<void(const Eye&)>& draw);
     void recenter(){positioned=calibrated=verified=loggedViews=stand=false;distanceCm=0;verifyUntil=nextWindowCheck=0;}
     bool positionTracked()const{
