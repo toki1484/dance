@@ -197,10 +197,10 @@ class Host : public dualsense::Input {
         GetWindowThreadProcessId(GetForegroundWindow(), &pid);
         return pid == GetCurrentProcessId() && !IsIconic(window);
     }
-    int lean() const {
+    unsigned headButtons() const {
         if (!active())
             return 0;
-        return manualLean(GetKeyState('Q') & 0x8000, GetKeyState('E') & 0x8000);
+        return Input::headButtons(GetKeyState('Q') & 0x8000, GetKeyState('E') & 0x8000);
     }
     void open(HINSTANCE instance, HMONITOR monitor) {
         WNDCLASSW wc{};
@@ -264,6 +264,8 @@ class Host : public dualsense::Input {
                 }
             }
             if (playing && (m.message == WM_KEYUP || m.message == WM_SYSKEYUP)) {
+                if (m.wParam == 'Q' || m.wParam == 'E')
+                    presses.push_back({int(m.wParam), m.time, false, true});
                 for (int i = 0; i < 4; ++i)
                     if (m.wParam == WPARAM(laneKeys[i]) && !(buttons & laneButtons[i]))
                         presses.push_back({laneKeys[i], m.time, false, true});

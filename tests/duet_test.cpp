@@ -24,11 +24,11 @@ int main() {
     g.judge(0, 1);
     g.judge(3, 2);
     assert(g.progress == 1 && g.combo == 0);
-    g.tick(13, 0);
-    assert(frame(3, 0).cheer > 0 && !frame(3, 0).choice);
+    g.tick(13, 25);
+    assert(frame(3, 25).cheer > 0 && !frame(3, 25).choice);
     g.judge(0, 0);
     assert(g.score == 5100 && g.links == 1 && g.linkAt == 13 && !g.linking());
-    assert(frame(3.1f, 0).perfect == 1);
+    assert(frame(3.1f, 25).perfect == 1);
     g.judge(0, 2);
     assert(g.links == 1);
     g.tick(16, 0);

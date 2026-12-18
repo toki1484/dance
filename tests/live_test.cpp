@@ -29,14 +29,18 @@ int main() {
     assert(!g.live.total && !g.live.level);
     g.notes = {{12, 0, false, 2.0}, {12, 2}};
     g.tick(12, -22);
-    assert(g.bonus == 1 && g.live.total == 0);
+    assert(g.bonus == 1 && g.live.total == 1 && g.live.hits == 1);
     g.press(0);
     g.press(2);
-    assert(g.live.total == 1);
-    g.tick(13, 0);
+    assert(g.live.total == 2 && g.live.hits == 2);
+    g.tick(13, -22);
     g.release(0);
     g.release(0);
-    assert(g.live.total == 2 && g.live.hits == 1 && g.live.percent() == 50);
+    assert(g.live.total == 3 && g.live.hits == 2 && g.live.percent() == 67);
+    g.tick(16, 0);
+    assert(g.returns == 1 && g.live.total == 4 && g.live.hits == 3 && g.live.percent() == 75);
+    g.tick(29, 0);
+    assert(g.headCounts[3] == 1 && g.live.total == 5 && g.live.hits == 3 && g.live.percent() == 60);
     g.start(5);
     for (int i = 0; i < 1000; i++) {
         g.beat = i * .25;

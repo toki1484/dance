@@ -131,14 +131,15 @@ struct DuetView : Volley {
         const float scale = wide ? 1.f : .667f, y = wide ? 61.2f : 63.25f;
         const bool home = g.home != 0;
         double remaining = (home ? g.home : g.gate) - g.beat;
-        bool hit = g.beat - g.flash < 1.12;
+        bool hit = g.beat - g.headAt < 1.12 && (!home || remaining > .65);
+        bool fail = hit && g.headGrade == 3;
         bool cue = !hit && (home || g.gate < g.musicEnd) && remaining <= 4;
         int side = lean >= Game::sideMM ? 1 : lean <= -Game::sideMM ? -1 : 0;
         int route = cue && !home ? side : g.route;
-        Color accent = route < 0 ? love : route > 0 ? electric : lilac;
+        Color accent = fail ? pink : route < 0 ? love : route > 0 ? electric : lilac;
         auto point = [&](float x, float dy = 0) { return vec3(x * scale, y + dy * scale, 0); };
         bool link = g.beat - g.linkAt < 2;
-        panel(0, y, 90 * scale, 10.1f * scale, hit ? gold : cue ? accent : 0x7463cf);
+        panel(0, y, 90 * scale, 10.1f * scale, fail ? pink : hit ? gold : cue ? accent : 0x7463cf);
         front.pill(point(0), 42 * scale, .77f * scale, rgba(0x726da0));
         for (int i : {-1, 0, 1}) {
             auto mark = point(i * 18);
@@ -148,12 +149,21 @@ struct DuetView : Volley {
             if (goal) {
                 float span = i ? 5.88f : 11.76f;
                 front.pill(mark, span * scale, 6.45f * scale, rgba(c, inside ? .56f : .23f), 1.5f * scale);
-                front.ring(mark, (3.1f + .33f * float(remaining)) * scale, .39f * scale, rgba(c));
+                // Two runners converge on the target on the exact beat.
+                float distance = float(std::clamp(remaining, 0., 4.));
+                front.ring(mark, (3.1f + .33f * distance) * scale, .39f * scale, rgba(c));
+                for (int sign : {-1, 1}) {
+                    if (i && i == sign)
+                        continue;
+                    auto runner = mark + X * (sign * distance * 4.5f * scale);
+                    front.ring(runner, 1.22f * scale, 1.22f * scale, rgba(c));
+                    front.ring(runner, .64f * scale, .64f * scale, rgba(white));
+                }
                 glow.halo(mark, 11 * scale, 7 * scale, c, inside ? .55f : .23f);
             } else
                 front.ring(mark, 1.1f * scale, .44f * scale, rgba(c));
         }
-        auto cursor = point(21 * std::clamp(lean / 25.f, -1.f, 1.f));
+        auto cursor = point(std::clamp(lean, -21.f, 21.f));
         front.ring(cursor, 2.72f * scale, 2.72f * scale, rgba(white));
         front.pill(cursor, 4.65f * scale, 3.65f * scale, rgba(0x15143a));
         for (int i : {-1, 1}) {
@@ -170,12 +180,14 @@ struct DuetView : Volley {
             const char* input = tracked ? "HEAD" : ps5() ? "L1 / R1" : pad() ? "LB / RB" : "Q / E";
             tag(-1, g.route ? (g.route < 0 ? "LOVE" : "BEAT") : input, accent);
             tag(1,
-                hit           ? "+" + std::to_string(g.headPoints)
+                hit           ? (fail ? "" : "+") + std::to_string(g.headPoints)
                 : home        ? "CENTER"
                 : link        ? "+1000"
                 : g.linking() ? std::to_string(g.progress) + " / " + std::to_string(g.goal())
                               : "LINK " + std::to_string(g.links),
-                hit || link ? gold : snow);
+                fail          ? pink
+                : hit || link ? gold
+                              : snow);
         }
         if (cue) {
             for (int i = 0; i < 4; i++)
@@ -185,17 +197,24 @@ struct DuetView : Volley {
         const char* left = tracked ? "LEFT" : ps5() ? "L1" : pad() ? "LB" : "Q";
         const char* right = tracked ? "RIGHT" : ps5() ? "R1" : pad() ? "RB" : "E";
         std::string hint;
-        if (cue && !home)
+        if (hit) {
+            const char* grades[] = {"PERFECT", "GREAT", "GOOD"};
+            if (fail)
+                hint = "HEAD   FAIL    -10 HP";
+            else
+                hint = std::string(g.headSide ? "HEAD   " : "BACK   ") + grades[g.headGrade] + "   " +
+                       (g.headErrorMs > 0 ? "+" : "") + std::to_string(g.headErrorMs) + " ms";
+        } else if (cue && !home)
             hint = std::string(left) + "  <   CHOOSE   >  " + right;
-        else if (hit && !g.headSide)
-            hint = "HIGH FIVE!";
+        else if (cue && home)
+            hint = g.manualHome ? "RELEASE   /   CENTER" : "BACK TO CENTER";
         else if (link)
             hint = "LINK   +1,000";
         else if (g.linking())
             hint = std::string(g.route < 0 ? "STREAK  " : "PERFECT  ") + std::to_string(g.progress) + " / " +
                    std::to_string(g.goal());
-        else if (home)
-            hint = "CENTER";
+        else if (g.chorusAt(g.beat) > .5f)
+            hint = "CHORUS";
         else if (g.route)
             hint = prismActive ? "PRISM LIVE" : "LINK  x " + std::to_string(g.links);
         else if (g.gate < g.musicEnd)
@@ -204,7 +223,7 @@ struct DuetView : Volley {
             float yy = wide ? 52.15f : -64.f;
             float h = wide ? 2.85f : 2.37f;
             front.pill({0, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .9f));
-            text.label(hint, 0, yy, h, link || hit ? gold : cue ? snow : accent);
+            text.label(hint, 0, yy, h, fail ? pink : hit || (link && !cue) ? gold : cue ? snow : accent);
         }
     }
 };

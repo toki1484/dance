@@ -111,20 +111,31 @@ static void checkTrack() {
         g.difficulty = level;
         track.start(g);
         assert(g.id == 7 && g.difficulty == level && g.tempo() == track.analysis.bpm);
+        assert(g.highlights == track.analysis.highlights && g.variant == 1 + int((track.key / 10) % 15));
         assert(g.beat == 0 && g.hp == 100 && g.score == 0 &&
                g.notes.size() == track.analysis.charts[level].size());
         assert(!g.notes.empty() && g.notes.front().beat == 4 && g.notes.back().beat > endBeat);
         assert(std::abs(g.seconds(g.musicEnd - 4) - 96) < 1e-6 && g.musicEnd > endBeat);
         assert(std::abs(g.seconds(g.finishBeat - g.musicEnd) - 1) < 1e-6);
 
-        int gates = 0;
+        int gates = 0, next = 12;
+        float lean = 0;
         auto advance = [&](double beat) {
-            while (12 + 16 * gates <= beat && 12 + 16 * gates < g.musicEnd) {
-                g.tick(12 + 16 * gates, gates % 2 ? 18.f : -18.f);
-                ++gates;
-                assert(g.bonus == gates);
+            while (next <= beat && next < g.musicEnd) {
+                if (!lean) {
+                    lean = gates % 2 ? 18.f : -18.f;
+                    g.tick(next, lean);
+                    ++gates;
+                    assert(g.bonus == gates);
+                    next += 4;
+                } else {
+                    lean = 0;
+                    g.tick(next, lean);
+                    assert(g.returns == gates);
+                    next += 12;
+                }
             }
-            g.tick(beat, 0);
+            g.tick(beat, lean);
         };
         bool hold = false, chord = false;
         for (const auto& note : g.notes) {
@@ -138,6 +149,7 @@ static void checkTrack() {
         advance(g.musicEnd);
         int total = int(g.notes.size());
         assert(!g.over() && gates > 6 && total >= 10 && g.hp == 100 && g.counts[0] == total);
+        assert(g.returns == gates && g.headCounts[0] == 2 * gates && g.combo == total + 2 * gates);
         assert(g.links > 0 && g.links <= gates);
         assert(g.score == total * 1000 + gates * 1500 + g.returns * 500 + g.links * 1000);
         g.tick(g.finishBeat, 0);
@@ -150,19 +162,24 @@ static void checkTrack() {
         g.difficulty = level;
         track.start(g);
         g.tick(g.notes.at(9).beat + .14 / g.seconds(1), 0);
-        assert(g.hp == 0 && g.counts[3] == 10 && g.beat < g.musicEnd);
+        // HARD exhausts HP before the first head cue. On NORMAL that
+        // cue is the tenth miss. EASY still judges the tenth lane miss.
+        assert(g.hp == 0 && g.beat < g.musicEnd);
+        assert(g.counts[3] == (level == 1 ? 9 : 10) && g.headCounts[3] == (level == 2 ? 0 : 1));
         assert(g.failed() == (level != 0) && g.over() == g.failed());
         if (level == 0) {
             g.tick(endBeat, 0);
             assert(!g.over() && g.counts[3] > 10);
             g.tick(g.musicEnd, 0);
             assert(!g.over() && g.counts[3] == int(g.notes.size()));
+            assert(g.headCounts[3] == 12 && g.live.total == int(g.notes.size()) + 12);
             g.tick(g.finishBeat, 0);
             assert(g.over() && !g.failed() && g.hp == 0);
         }
     }
     g.start(g.id);
     assert(g.tempo() == songs[7].bpm && g.localBpm == 0 && g.finishBeat == endBeat);
+    assert(g.highlights.empty() && g.variant == 0);
     assert(!g.over() && g.hp == 100 && g.notes.size() == chart(7).size());
 }
 

@@ -92,6 +92,7 @@ void App::beginPlay() {
     stage.addedMedals = 0;
     stage.mode = Playing;
     stage.paused = false;
+    heldHeads = host.headButtons();
     xr.resetTracking();
     log << " " << difficulties[g.difficulty] << " (" << g.notes.size() << " notes)" << std::endl;
 }
@@ -116,14 +117,15 @@ void App::finish() {
     log << "End HP=" << g.hp << " score=" << g.score << " combo=" << g.best << " route=" << g.route
         << " highFive=" << g.returns << " links=" << g.links << " medals=" << stage.medals()
         << " grades=" << g.counts[0] << "," << g.counts[1] << "," << g.counts[2] << "," << g.counts[3]
-        << std::endl;
+        << " headGrades=" << g.headCounts[0] << "," << g.headCounts[1] << "," << g.headCounts[2] << ","
+        << g.headCounts[3] << std::endl;
 }
 
 void App::pause() {
     feedback.stop();
     auto& g = stage.game;
     const double seconds = music.pause() - stage.offset * .001;
-    g.tick(seconds * g.tempo() / 60, stage.lean, stage.tracked, host.lean());
+    g.advance(seconds * g.tempo() / 60);
     if (g.over())
         finish();
     else
@@ -136,8 +138,14 @@ void App::setControls(const Press& event) {
     if (event.controller)
         stage.controls = event.dualSense ? Controls::DualSense : Controls::XInput;
     else if (laneIndex(event.key) >= 0 || (event.key >= VK_LEFT && event.key <= VK_DOWN) ||
-             event.key == VK_RETURN || event.key == 'V' || event.key == 'M' || event.key == VK_F2)
+             event.key == VK_RETURN || event.key == 'V' || event.key == 'M' || event.key == 'Q' ||
+             event.key == 'E' || event.key == VK_F2)
         stage.controls = Controls::Keyboard;
+}
+
+static int direction(unsigned held) {
+    bool left = held & 5, right = held & 10;
+    return left && right ? Game::conflict : left ? -25 : right ? 25 : 0;
 }
 
 void App::playInput() {
@@ -146,9 +154,7 @@ void App::playInput() {
     const DWORD now = GetTickCount();
     const bool sfx = stage.album.sound;
     const int choices = g.bonus, returns = g.returns, links = g.links;
-    auto advance = [&](double age) {
-        g.tick((seconds - age) * g.tempo() / 60, stage.lean, stage.tracked, host.lean());
-    };
+    auto advance = [&](double age) { g.advance((seconds - age) * g.tempo() / 60); };
     for (size_t i = 0; i < host.presses.size(); ++i) {
         const auto& event = host.presses[i];
         setControls(event);
@@ -174,10 +180,23 @@ void App::playInput() {
             if (g.over())
                 finish();
             else {
+                heldHeads = host.headButtons();
+                if (g.home && g.manualHome && !heldHeads)
+                    g.centerReady = false;
                 music.resume();
                 stage.paused = false;
             }
             return;
+        }
+        if (!stage.paused && (key == 'Q' || key == 'E')) {
+            advance((now - event.time) * .001);
+            heldHeads = headChord(host.presses, i, heldHeads);
+            g.headBeat(0, false, direction(heldHeads));
+            if (g.over()) {
+                finish();
+                return;
+            }
+            continue;
         }
         const int lane = laneIndex(key);
         if (stage.paused || lane < 0)
@@ -202,7 +221,10 @@ void App::playInput() {
         }
     }
     if (!stage.paused) {
+        // Never project this frame's head pose back to an earlier lane event.
         advance(0);
+        heldHeads = host.headButtons();
+        g.headBeat(xr.head.mm, stage.tracked, direction(heldHeads));
         if (sfx && !g.over()) {
             if (g.bonus != choices)
                 feedback.choose(g.route);
@@ -237,8 +259,11 @@ void App::update() {
         trackingGeneration = xr.trackingGeneration();
         g.loseTracking();
     }
-    const int manual = host.lean();
-    stage.lean = manual || (g.home && g.manualHome) ? float(manual) : xr.head.mm;
+    if (!stage.tracked)
+        g.loseTracking();
+    const int manual = direction(host.headButtons());
+    stage.lean =
+        manual || (g.home && g.manualHome) ? float(manual == Game::conflict ? 0 : manual) : xr.head.mm;
     const bool displayStalled = xr.stalled();
     const bool justStalled = displayStalled && !stalled;
     stalled = displayStalled;

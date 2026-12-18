@@ -127,6 +127,10 @@ class Input {
         }
         emit(l1, 'Q');
         emit(r1, 'E');
+        if (playing && (lifted & l1))
+            presses.push_back({'Q', time, true, true, sony});
+        if (playing && (lifted & r1))
+            presses.push_back({'E', time, true, true, sony});
     }
 
   protected:
@@ -152,9 +156,9 @@ class Input {
     bool lostFocus = false;
     bool dualSenseConnected() const { return !pads.empty(); }
     bool laneDown(int lane) const { return (buttons & laneButtons[lane]) != 0; }
-    int manualLean(bool keyLeft = false, bool keyRight = false) const {
-        int l = (buttons & l1) || keyLeft, r = (buttons & r1) || keyRight;
-        return 25 * (r - l);
+    unsigned headButtons(bool keyLeft = false, bool keyRight = false) const {
+        return unsigned(keyLeft) | (unsigned(keyRight) << 1) | (buttons & l1 ? 4u : 0u) |
+               (buttons & r1 ? 8u : 0u);
     }
     bool attach(Device id, uint32_t vendor, uint32_t product) {
         if (!id || !supported(vendor, product))

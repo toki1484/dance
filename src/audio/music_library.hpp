@@ -76,6 +76,8 @@ struct Track {
         play.id = game.id; // keep the current built-in selection when switching back
         play.difficulty = game.difficulty;
         play.localBpm = analysis.bpm;
+        play.highlights = analysis.highlights;
+        play.variant = 1 + int((key / 10) % 15);
         play.musicEnd = 4 + duration * play.localBpm / 60;
         play.prepareGates();
         play.finishBeat = play.musicEnd + play.localBpm / 60;

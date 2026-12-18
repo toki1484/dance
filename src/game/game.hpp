@@ -191,13 +191,39 @@ struct Game {
     int home = 0, returns = 0, headPoints = 0, headSide = 0;
     bool manualHome = false;
     static constexpr float sideMM = 18, homeMM = 7;
-    static constexpr double headWindow = .45;
+    bool sideReady = true, centerReady = false;
+    static constexpr int conflict = 1; // Both manual directions held. Never count as center.
+    int headGrade = -1, headCounts[4]{}, headErrorMs = 0;
+    double headAt = -10;
+    static int timingGrade(double error) {
+        return error <= .045001 ? 0 : error <= .090001 ? 1 : error <= hitWindow ? 2 : 3;
+    }
+    double headWindow() const { return hitWindow * tempo() / 60; }
     static constexpr double hitWindow = .130001; // seconds
     static constexpr int rankPoints[] = {460, 670, 830, 940};
     std::vector<Note> notes;
     // For a local recording, beat 4 is frame zero of the source. The last
     // playable beat and the end of the results lead-out are distinct.
     double localBpm = 0, musicEnd = 100, finishBeat = endBeat;
+    // Built-in tracks double the lead and add sixteenth hats for bars 17-24.
+    // Imported weights start at the first audio sample after the count-in.
+    std::vector<float> highlights;
+    int variant = 0;
+    float chorusAt(double b) const {
+        if (!std::isfinite(b) || b < 4 || b >= musicEnd)
+            return 0;
+        auto ease = [](double t) {
+            float u = float(std::clamp(t, 0., 1.));
+            return u * u * (3 - 2 * u);
+        };
+        if (localBpm <= 0)
+            return ease((b - 67.5) * 2) * ease(100 - b);
+        double i = b - 4;
+        if (i + 1 >= highlights.size())
+            return 0;
+        size_t k = size_t(i);
+        return highlights[k] + (highlights[k + 1] - highlights[k]) * ease(i - k);
+    }
     double tempo() const { return localBpm > 0 ? localBpm : songs[id].bpm; }
     bool noFail() const { return difficulty == 0; }
     bool failed() const { return !noFail() && hp <= 0; }
@@ -221,12 +247,29 @@ struct Game {
         return std::any_of(notes.begin(), notes.end(),
                            [lane](const Note& n) { return n.lane == lane && n.holding; });
     }
+    // Only the source of a judgement differs. Both kinds affect the combo,
+    // life meter, recent hit rate, STAR eligibility and the result breakdown.
+    void award(int g, int points) {
+        live.record(g, beat);
+        score = std::max(0, score + points);
+        if (g == 3) {
+            hp = std::max(0, hp - 10);
+            combo = 0;
+            if (linking() && route < 0)
+                progress = 0;
+            return;
+        }
+        best = std::max(best, ++combo);
+        if (combo % 8 == 0)
+            fever = beat;
+        if (!g)
+            hp = std::min(100, hp + 1);
+    }
     void judge(int g, int lane) {
         grade = g;
         last = beat;
         hitLane = lane;
         counts[g]++;
-        live.record(g, beat);
         hits[lane] = {beat, g, g == 3 ? 0 : combo + 1};
         // Only completed judgements count, including the tail of a hold.
         // LOVE builds a streak. BEAT collects perfect timings in any order.
@@ -241,17 +284,8 @@ struct Game {
                 score += 1000;
             }
         }
-        if (g == 3) {
-            hp = std::max(0, hp - 10);
-            combo = 0;
-            return;
-        }
-        score += g == 0 ? 1000 : g == 1 ? 600 : 300;
-        best = std::max(best, ++combo);
-        if (combo % 8 == 0)
-            fever = beat;
-        if (!g)
-            hp = std::min(100, hp + 1);
+        constexpr int points[] = {1000, 600, 300, 0};
+        award(g, points[g]);
     }
     void finishHold(Note& n) {
         n.holding = false;
@@ -273,47 +307,78 @@ struct Game {
         if (!manualHome)
             home = 0;
     }
+
+    void judgeHead(int side, bool manual = false) {
+        bool returning = home != 0;
+        int at = returning ? home : gate;
+        double dt = seconds(beat - at);
+        headGrade = side == 0 ? 3 : timingGrade(std::abs(dt));
+        headAt = beat;
+        headErrorMs = int(std::lround(dt * 1000));
+        ++headCounts[headGrade];
+        constexpr int sidePoints[] = {1500, 900, 450, -500}, centerPoints[] = {500, 300, 150, -500};
+        headPoints = (returning ? centerPoints : sidePoints)[headGrade];
+        award(headGrade, headPoints);
+        if (returning)
+            home = 0;
+        else
+            gate += 16;
+        if (headGrade == 3)
+            return;
+        flash = beat;
+        if (returning) {
+            ++returns;
+            headSide = 0;
+            return;
+        }
+        ++bonus;
+        previousRoute = route;
+        route = headSide = side;
+        chosenAt = beat;
+        linkUntil = std::min(musicEnd, gate - headWindow());
+        progress = 0;
+        const int back = std::min(at + 4, int(musicEnd - .5));
+        if (back > at) {
+            home = back;
+            manualHome = manual;
+            centerReady = true;
+        }
+    }
+
+    // A movement is timed on entry into a target, never on a sampled hold.
+    // Crossing back through the other zone rearms the gesture (hysteresis).
     void headBeat(float lean, bool tracked, int manual) {
+        if (over() || manual == conflict)
+            return;
+        bool buttons = manual != 0 || (home && manualHome);
+        if (!buttons && !tracked)
+            sideReady = true;
+        if (!buttons && (!tracked || !std::isfinite(lean)))
+            return;
+        if (home && !manualHome && manual)
+            return;
+        float position = buttons ? float(manual) : lean;
+        if (std::abs(position) <= homeMM) {
+            sideReady = true;
+            if (home && centerReady && std::abs(beat - home) <= headWindow())
+                judgeHead(headSide, buttons);
+            centerReady = false;
+        } else if (std::abs(position) >= sideMM) {
+            if (!home && sideReady && gate < musicEnd && std::abs(beat - gate) <= headWindow())
+                judgeHead(position < 0 ? -1 : 1, buttons);
+            sideReady = false;
+            centerReady = true;
+        }
+    }
+
+    void tick(double b, float lean, bool tracked = true, int manual = 0) {
         if (!tracked)
             loseTracking();
-        while (gate < beat - headWindow)
-            gate += 16;
-        if (home) {
-            if (beat > home + headWindow) {
-                home = 0;
-            } else if (std::abs(beat - home) <= headWindow &&
-                       (manualHome ? manual == 0 : !manual && std::abs(lean) <= homeMM)) {
-                ++returns;
-                score += 500;
-                flash = beat;
-                headPoints = 500;
-                headSide = 0;
-                home = 0;
-            }
-        }
-        if (gate >= musicEnd || std::abs(beat - gate) > headWindow)
-            return;
-        const float position = manual ? float(manual) : lean;
-        if ((!manual && !tracked) || !std::isfinite(position) || std::abs(position) < sideMM)
-            return;
-        score += 1500;
-        ++bonus;
-        flash = beat;
-        headPoints = 1500;
-        previousRoute = route;
-        route = headSide = position < 0 ? -1 : 1;
-        chosenAt = beat;
-        linkUntil = std::min(musicEnd, gate + 16 - headWindow);
-        progress = 0;
-        int back = std::min(gate + 4, int(musicEnd - .5));
-        if (back > gate) {
-            home = back;
-            manualHome = manual != 0;
-        }
-        gate += 16;
+        advance(b);
+        headBeat(lean, tracked, manual);
     }
-    void tick(double b, float lean, bool tracked = true, int manual = 0) {
-        if (over())
+    void advance(double b) {
+        if (over() || !std::isfinite(b))
             return;
         // A missed tap may expire before the tail of an earlier hold. Process
         // both at their own deadlines even when a frame spans several of them.
@@ -332,14 +397,26 @@ struct Game {
             else if (!n.holding && target > n.beat + grace)
                 due.push_back({n.beat + grace, &n});
         }
+        // Expire missed head cues in the same ordered queue as key releases.
+        // A missed side consumes its entire phrase, with no second penalty.
+        if (home && target > home + grace)
+            due.push_back({home + grace, nullptr});
+        for (int at = gate; at < musicEnd && target > at + grace; at += 16)
+            due.push_back({at + grace, nullptr});
         // At an exact tie the hold succeeds first: a tap is still playable
         // on its boundary. Keep chart order within the same kind of event.
         std::stable_sort(due.begin(), due.end(), [](const Event& a, const Event& b) {
-            return a.at == b.at ? a.note->holding > b.note->holding : a.at < b.at;
+            return a.at == b.at ? (a.note && a.note->holding) > (b.note && b.note->holding) : a.at < b.at;
         });
         for (const auto& event : due) {
-            auto& n = *event.note;
             beat = event.at;
+            if (!event.note) {
+                judgeHead(0);
+                if (failed())
+                    return;
+                continue;
+            }
+            auto& n = *event.note;
             if (n.holding) {
                 finishHold(n);
             } else {
@@ -351,7 +428,6 @@ struct Game {
             }
         }
         beat = target;
-        headBeat(lean, tracked, manual);
     }
     // One down-edge mask per input timestamp, in D/F/J/K bit order.
     // Reserve correct lanes before a wrong button can consume their notes.
@@ -401,7 +477,7 @@ struct Game {
             judge(3, lane);
             return;
         }
-        int g = nearest->lane != lane ? 3 : diff <= .045001 ? 0 : diff <= .090001 ? 1 : 2;
+        int g = nearest->lane != lane ? 3 : timingGrade(diff);
         if (g != 3)
             volley(lane);
         if (nearest->duration > 0 && g != 3) {

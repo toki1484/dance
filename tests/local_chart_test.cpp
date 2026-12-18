@@ -31,6 +31,10 @@ void pulse(PCM& pcm, double time, int amplitude = 14000) {
 
 void playable(const Analysis& a, double duration) {
     check(a.bpm >= 72 && a.bpm <= 185, "Invalid tempo");
+    check(a.highlights.size() == size_t(std::ceil(duration * a.bpm / 60.)) + 1 && a.highlights.back() == 0,
+          "Chorus envelope does not cover the recording");
+    for (float weight : a.highlights)
+        check(weight >= 0.f && weight <= 1.f, "Invalid chorus intensity");
     for (int level = 0; level < 3; ++level) {
         const auto& notes = a.charts[level];
         check(!notes.empty(), "Empty difficulty");
@@ -54,6 +58,7 @@ void playable(const Analysis& a, double duration) {
         game.localBpm = a.bpm;
         game.musicEnd = 4 + duration * a.bpm / 60;
         game.finishBeat = game.musicEnd + a.bpm / 60;
+        game.gate = int(game.musicEnd) + 16; // This loop exercises only the generated lanes.
         game.notes = notes;
         for (auto& n : game.notes)
             n.beat += 4;
@@ -94,6 +99,39 @@ int main() {
     auto single = localmusic::analyze(sparse);
     playable(single, 3);
     aligned(single, {2.825});
+    check(*std::max_element(single.highlights.begin(), single.highlights.end()) == 0,
+          "One isolated hit became a chorus");
+
+    // The two choruses have the same energy but occur at different points in
+    // the file. A single, even louder snare in the verse must not take over.
+    PCM sections(rate * 48);
+    for (int b = 0; b < 48; ++b) {
+        if (b >= 24 && b < 32)
+            continue;
+        bool hook = (b >= 8 && b < 16) || (b >= 32 && b < 40);
+        pulse(sections, .125 + b * .5, hook ? 14000 : b == 4 ? 30000 : 1800);
+    }
+    auto music = localmusic::analyze(sections);
+    playable(music, 24);
+    check(music.bpm == 120, "Unexpected section grid");
+    for (int b = 0; b < 48; ++b) {
+        bool hook = (b >= 8 && b < 16) || (b >= 32 && b < 40);
+        check(hook ? music.highlights[b] > .9f : music.highlights[b] == 0,
+              "A highlight was misplaced or continued into silence");
+    }
+    check(localmusic::analyze(sections).highlights == music.highlights,
+          "The same recording changed highlight timings on replay");
+
+    // Three seconds is the minimum supported import. A brief lift in the
+    // middle can still land on two whole beats.
+    PCM shortSong(6 * rate);
+    for (int b = 0; b < 6; ++b)
+        pulse(shortSong, b * .5, b == 2 || b == 3 ? 15000 : 1600);
+    auto shortAnalysis = localmusic::analyze(shortSong);
+    playable(shortAnalysis, 3);
+    check(shortAnalysis.highlights[0] == 0 && shortAnalysis.highlights[2] > .9f &&
+              shortAnalysis.highlights[3] > .9f && shortAnalysis.highlights[4] == 0,
+          "Missing short chorus");
 
     for (int bpm : {75, 90, 108, 120, 128, 150, 160, 180}) {
         PCM pcm(24 * rate);
@@ -106,6 +144,9 @@ int main() {
         playable(a, 12);
         aligned(a, times);
         check(std::abs(a.bpm - bpm) < 1, "Pulse tempo mismatch");
+        if (bpm == 120)
+            check(a.highlights[4] == 0 && a.highlights[18] > .9f && a.highlights[23] == 0,
+                  "Constant pulse mix needs a late highlight before the rest");
         bool pair = false, hold = false;
         double last = -1;
         for (const auto& n : a.charts[2]) {

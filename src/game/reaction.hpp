@@ -6,6 +6,8 @@ struct Reaction {
     float gaze = 0, choice = 0, highFive = 0, perfect = 0, cheer = 0;
     int route = 0, previousRoute = 0;
     float routeMix = 1.f;
+    float chorus = 0;
+    int variant = 0;
     // Age in beats, indexed by the avatar's left and right hands.
     float touch[2] = {-1.f, -1.f};
 };

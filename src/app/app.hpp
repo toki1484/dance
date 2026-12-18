@@ -29,6 +29,7 @@ class App {
     bool pcOnly;
     bool dualSensePresent = false;
     storage::ScoreStore scores;
+    unsigned heldHeads = 0;
     std::uint64_t trackingGeneration = 0;
     bool stalled = false, unsaved = false, albumUnsaved = false;
 

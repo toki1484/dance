@@ -1,7 +1,7 @@
 #include "avatar.hpp"
 #include "costume.hpp"
 #include "performance.hpp"
-#include "footwork.hpp"
+#include "choreography.hpp"
 #include "avatar_source.hpp"
 #include <nlohmann/json.hpp>
 #include <cstring>
@@ -745,6 +745,8 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
                   const Reaction& reaction) {
     beat = std::max(0.f, beat);
     const Performance p(beat, song, reaction);
+    const Choreography score(beat, song, reaction);
+    const float chorus = score.chorus;
     const float phase = beat * circleRad;
     const float step = sinf(phase * .5f);
     const float air = smoothstep(0.f, 1.f, jump);
@@ -761,7 +763,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     // Retain the cover pose for Melo, including the depth comparison in F9.
     float cover = melo && !reaction.route
                       ? (1 - smoothstep(1.05f, 2.f, phrase) + smoothstep(15.25f, 16.f, phrase)) *
-                            (1 - strength) * (1 - invite) * (1 - five)
+                            (1 - strength) * (1 - invite) * (1 - five) * (1 - chorus)
                       : 0;
     auto blend = [](const mat4& a, const mat4& b, float w) {
         return mat4_cast(slerp(quat_cast(a), quat_cast(b), w));
@@ -791,6 +793,17 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     float wind = cool * (.24f * sinf(phase * .25f - .4f) - .15f * p.accent);
     float dip = .044f * p.pulse + .14f * cool * p.pulse + .1f * cheek - .067f * crowd +
                 .12f * cool * p.hold(4.92f, 5.45f);
+    // Let the hips lead the new hand mark, then lean into it. Keep
+    // shoulders square for takeoff, so the hands do not push the torso
+    // backwards when enforcing the front clipping plane.
+    float drive = (1 - air) * (1 - five);
+    yaw += drive * (.105f * score.sync + .22f * chorus * score.sway);
+    bank += drive * (.055f + .077f * chorus) * score.sway;
+    wind += drive * (.10f * score.sway - .18f * chorus * score.sync);
+    dip += .09f * drive * score.tilt;
+    yaw *= 1 - .66f * air * chorus;
+    wind *= 1 - .63f * air * chorus;
+    dip *= 1 - .66f * air * chorus;
     mat4 pelvis = rot(yaw * (1 - .73f * five), Y) * rot(bank - .105f * air * slow, Z);
     pelvis = blend(pelvis, rot(.32f, Y) * rot(-.223f, Z), cover);
     set("hips", pelvis);
@@ -803,6 +816,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     float pitch = -.36f - tilt - .73f * dip + .052f * sinf(phase - .65f) + .036f * strength * p.pulse;
     float headTilt = -.33f * cute * p.turn - .24f * cheek - .19f * sing * slow + .17f * listen + .06f * snap -
                      .13f * diagonal;
+    headTilt -= .105f * score.sway * drive;
     mat4 head = rot(pitch - .092f * crowd - .072f * five, X) * rot(headTilt - .12f * reaction.cheer, Z) *
                 rot(-.73f * (yaw + wind) + .14f * sing * p.turn, Y);
     head = blend(head, rot(-.49f - tilt, X) * rot(.49f, Z) * rot(-.18f, Y), cover);
@@ -830,6 +844,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     const vec3 hips = rest("hips");
     float x = height * (-step * (.035f * sing + .038f * cute + .05f * cool) +
                         .024f * cool * sinf((beat + .55f) * circleRad / 8.f));
+    x += height * drive * (.013f * score.sync - .017f * chorus * score.sway);
     x = mix(x * (1 - air) * (1 - .68f * five), -.047f * height, cover);
     vec3 travel(x, height, 0);
     std::array<Step, 2> legs;
@@ -845,26 +860,32 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         leg.thigh = knee - upper;
         leg.shin = foot - knee;
         auto move = footwork(beat, s, sing, cute, cool);
+        score.step(move, beat, s);
         float radius = length(leg.thigh) + length(leg.shin);
-        bool folded =
-            (s < 0) == (std::remainder(beat - .5f, 16.f) < 4.f && std::remainder(beat - .5f, 16.f) > -4.f);
-        vec3 leap = radius * vec3(s * (folded ? .36f : .19f), folded ? .385f : 0.f, folded ? -.23f : .02f);
+        // Change the trailing leg while grounded, halfway between leaps.
+        int landing = int((beat + 1.5f) / 4.f);
+        auto lead = [&](int k) { return float((s < 0) == ((k & 1) == 0)); };
+        float folded = mix(lead(landing / 2), lead(landing), chorus);
+        vec3 leap = mix(vec3(s * .19f, 0, .02f), vec3(s * .36f, .385f, -.23f), folded);
+        leap += folded * chorus * vec3(s * (.064f + .065f * score.sway), .057f, -.035f);
+        leap *= radius;
         vec3 offset = mix(move.offset * height, leap, air);
         vec3 kick = s < 0 ? vec3(-.203f, .199f, -.03f) : vec3(-.08f, 0, 0);
         leg.goal = Y * foot.y + mix(offset, kick * height, cover);
-        leg.crossStep = mix(folded ? -.45f * s * air : 0.f, s < 0 ? 1.f : 0.f, cover);
-        leg.lift = mix(mix(move.lift, float(folded), air), float(i), cover);
+        leg.crossStep = mix(-.45f * s * air * folded, s < 0 ? 1.f : 0.f, cover);
+        leg.lift = mix(mix(move.lift, folded, air), float(i), cover);
         mat4 shoe = rot(move.swivel, Y) * rot(move.toe, X);
-        if (folded)
-            shoe = rot(.47f * s * air, Z) * rot(-.57f * s * air, Y) * shoe;
+        if (folded * air > 0)
+            shoe = rot(.47f * s * air * folded, Z) * rot(-.57f * s * air * folded, Y) * shoe;
         mat4 boot = (i ? rot(-.95f, Z) * rot(1.35f, Y) : rot(.62f, Y)) * rot(.09f * s, Y) * rot(.24f * i, X);
         shoes[i] = blend(shoe, boot, cover);
         vec3 d = leg.goal - leg.pivot;
         float extension = sqrtf(std::max(0.f, radius * radius - (d.x - x) * (d.x - x) - d.z * d.z));
         travel.y = std::min(travel.y, d.y + extension);
     }
-    travel.y -= height * (.007f + (.016f * sing + .034f * cute + .049f * cool) * p.pulse +
-                          .009f * strength * (1 - air));
+    travel.y -=
+        height * (.007f + .026f * drive * score.tilt +
+                  (.016f * sing + .034f * cute + .049f * cool) * p.pulse + .009f * strength * (1 - air));
     for (int i : {0, 1}) {
         auto& leg = legs[i];
         auto [thigh, shin] = solve(leg, travel);
@@ -893,6 +914,14 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         if (i)
             vocal.x = -vocal.x;
         vec3 target = vocal * sing + p.idol(s) * cute + p.breakDance(s) * cool;
+        // Under the vocal line only the free hand carries the motif.
+        // Leave room for the cheek, heart and V sign in a LOVE phrase.
+        float weight = score.amount * (.72f + .23f * chorus) * (1 - (i ? sing : 0));
+        float featured = std::max({cheek, heart, listen, crowd});
+        weight *= 1 - featured * (.82f - .42f * chorus);
+        target = mix(target, vec3(score.hands[i]), weight);
+        if (!i)
+            target.x = mix(target.x, std::max(.025f, target.x), sing); // Clear the mic on a cross-body cut.
         target.x *= s;
         float free = i ? 1 - sing : 1.f;
         target.y -= free * .006f * reaction.cheer;
@@ -903,13 +932,18 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         vec3 tap(.158f * s, -.047f, .168f);
         // An elbow accent punctuates the phrase without cancelling a held
         // pose or taking the microphone away during a rapid streak.
-        float hit = touch * free * (.29f + .245f * cool) * (1 - .85f * std::max(cheek, heart));
+        float hit =
+            touch * free * (1 - .38f * chorus) * (.29f + .245f * cool) * (1 - .85f * std::max(cheek, heart));
         float slash = mix(float(reaction.previousRoute > 0), float(reaction.route > 0), reaction.routeMix);
         target = mix(target, mix(tap, swing, slash), hit);
         target = mix(target, vec3(.183f * s, .016f + .042f * step * s, .117f), invite * .31f * free);
         // Open the free arm out to the side on takeoff. A forward reach
         // here would force the entire singer back behind the depth guard.
         vec3 reach(.192f * s, .118f + .042f * s, -.054f + .145f * s * (yaw + wind));
+        // Differentiate airborne silhouettes while keeping palms swept
+        // back and the face open to the audience.
+        reach.y += chorus * clamp(score.hands[i].y * .95f, -.125f, .06f);
+        reach.x -= s * chorus * score.hands[i].y * .26f;
         target = mix(target, reach, air * (1 - .76f * sing) * .96f * free);
         vec3 clap = i ? vec3(-.126f, .043f, .209f) : vec3(.19f, -.122f, .053f);
         target = mix(target, clap, five);
@@ -927,9 +961,15 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         float peace = cute * p.hold(6.92f, 7.56f) * (i ? 0 : 1);
         float paw = cute * p.hold(4.22f, 5.54f);
         float point = i ? 0.f : crowd;
-        float fist = clamp(.86f * cool + .79f * paw + peace + point + (i ? mic : 0), 0.f, 1.f);
+        float gesture = score.hands[i].w * weight * (1 - five);
+        if (song == 2)
+            peace = std::max(peace, weight * smoothstep(.022f, .07f, score.hands[i].y) * (1 - five));
+        point = std::max(point, std::max(gesture, 0.f));
+        float fist = clamp(.86f * cool * (1 - weight) + .79f * paw + peace + point + std::max(0.f, -gesture) +
+                               (i ? mic : 0),
+                           0.f, 1.f);
         vec3 dir = normalize(arm.lower * vec4(s, 0, 0, 0));
-        dir = mix(dir, vec3(-.26f * s, 1, .16f), std::max(cheek, point));
+        dir = mix(dir, vec3(-.26f * s, 1, .16f), std::max({cheek, point, peace}));
         dir = mix(dir, vec3(-.95f * s, .62f, 0), heart);
         dir = mix(dir, vec3(.25f * s, -.68f, .53f), paw);
         dir = mix(dir, vec3(-.17f, .89f, .2f), i ? mic : 0.f);

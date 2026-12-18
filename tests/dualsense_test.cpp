@@ -1,4 +1,4 @@
-#include "input/dualsense.hpp"
+#include "input/chord.hpp"
 #include "game/game.hpp"
 #include <cassert>
 #include <iostream>
@@ -51,8 +51,8 @@ void menus(Layout layout) {
     };
     menu(0x08, 0x40, 0x72); // L3, sound
     menu(0x08, 0x80, 0x77); // R3, album
-    menu(0x18, 0, 0x71); // square, F2
-    menu(0x28, 0, 0x0d); // cross, Enter
+    menu(0x18, 0, 0x71);    // square, F2
+    menu(0x28, 0, 0x0d);    // cross, Enter
     menu(0x88, 0, 'V');
     menu(0x48, 0, 0x1b);
     menu(8, 0x10, 0x1b);
@@ -78,12 +78,22 @@ void menus(Layout layout) {
     f.expect(0x1b);
     f.send(8, 1);
     f.expect('Q');
-    assert(f.manualLean() == -25 && f.manualLean(false, true) == 0);
-    f.send(8, 2);
-    f.expect('E');
-    assert(f.manualLean() == 25);
+    assert(f.headButtons() == 4 && f.headButtons(false, true) == 6);
+    f.send(8, 2, true, 123);
+    assert(f.presses.size() == 2 && f.presses[0].key == 'E' && f.presses[1].key == 'Q' &&
+           f.presses[1].released && f.presses[1].time == 123);
+    size_t index = 0;
+    assert(headChord(f.presses, index, 4) == 8 && index == 1);
+    f.presses.clear();
+    assert(f.headButtons() == 8);
     f.send(8);
-    assert(f.manualLean() == 0);
+    f.expect('E', true);
+    assert(f.headButtons() == 0);
+    std::vector<Press> keys = {{'Q', 124}, {'E', 124}, {'Q', 125, false, true}, {'D', 125}};
+    index = 0;
+    assert(headChord(keys, index, 4) == 7 && index == 1);
+    ++index;
+    assert(headChord(keys, index, 7) == 6 && index == 2);
 }
 
 void menuSources() {

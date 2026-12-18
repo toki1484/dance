@@ -23,3 +23,18 @@ inline unsigned chord(const std::vector<Press>& events, size_t& index) {
     }
     return mask;
 }
+
+// Track Q/E and the two shoulders independently. Simultaneous direction
+// changes must not briefly appear to be a return to center.
+inline unsigned headChord(const std::vector<Press>& events, size_t& index, unsigned held) {
+    const auto time = events[index].time;
+    for (size_t i = index; i < events.size(); ++i) {
+        const auto& e = events[i];
+        if ((e.key != 'Q' && e.key != 'E') || e.time != time)
+            break;
+        unsigned bit = (e.key == 'Q' ? 1u : 2u) << (e.controller ? 2 : 0);
+        held = e.released ? held & ~bit : held | bit;
+        index = i;
+    }
+    return held;
+}

@@ -62,6 +62,71 @@ std::vector<Frame> envelope(const std::vector<int16_t>& pcm, const Cancellation&
     return frames;
 }
 
+// Estimate energetic phrases from the same stereo envelope as the chart.
+// A beat carries sustained level and transient activity. Use a median across
+// adjacent beats to keep an isolated loud hit from setting the chorus level.
+std::vector<float> highlights(const std::vector<Frame>& frames, double sourceBeats, double period, float gate,
+                              const Cancellation& stop) {
+    const int count = int(std::ceil(sourceBeats));
+    std::vector<float> beats(count), result(count + 1);
+    for (int i = 0; i < count; ++i) {
+        if (i % 32 == 0)
+            stop.check();
+        const int end = std::min(int(frames.size()), int(std::lround((i + 1) * period)));
+        for (int j = int(std::lround(i * period)); j < end; ++j) {
+            const auto& f = frames[j];
+            if (f.level >= gate)
+                beats[i] += f.level + 16.f * f.rise;
+        }
+    }
+
+    std::vector<float> level(count), active;
+    for (int i = 0; i < count; ++i) {
+        float a = i ? beats[i - 1] : 0, b = i + 1 < count ? beats[i + 1] : 0;
+        level[i] = std::clamp(beats[i], std::min(a, b), std::max(a, b));
+        if (level[i] > 0)
+            active.push_back(level[i]);
+    }
+    if (active.size() < 3)
+        return result;
+    stop.check();
+    std::sort(active.begin(), active.end());
+    float low = active[active.size() / 6];
+    float high = active[active.size() * 19 / 20];
+    // Catch a short, loud hook even if it covers less than 5% of a long mix.
+    for (int i = 3; i < count; ++i)
+        high = std::max(high, std::min({level[i], level[i - 1], level[i - 2], level[i - 3]}));
+    float threshold = std::max(.62f * high, low + .56f * (high - low));
+
+    // A sustained rise can happen several times. For nearly level mixes,
+    // use the last third of each 24-bar passage, aligned to whole bars.
+    bool flat = low > .89f * high;
+    if (flat)
+        threshold = high * .76f;
+    for (int i = 0; i < count;) {
+        stop.check();
+        if (level[i] < threshold) {
+            ++i;
+            continue;
+        }
+        int begin = i;
+        while (i < count && level[i] >= threshold)
+            ++i;
+        if (i - begin < (count < 8 ? 2 : 4))
+            continue;
+        for (int first = begin; first < i; first += 96) {
+            int last = std::min(first + 96, i);
+            int onset = first;
+            if (flat && last - first >= 8)
+                onset += (last - first) / 6 * 4;
+            for (int k = onset; k < last; ++k)
+                if (beats[k] > high * .15f)
+                    result[k] = std::clamp(level[k] / high, .75f, 1.f);
+        }
+    }
+    return result;
+}
+
 struct Cue {
     int at;
     double strength;
@@ -241,6 +306,8 @@ Analysis analyze(const std::vector<int16_t>& stereo, const Cancellation& stop) {
     auto all = candidates(frames, onsets, gate, period);
     if (all.empty())
         throw std::invalid_argument("No audible music found");
+    result.highlights =
+        highlights(frames, (stereo.size() / 2) * result.bpm / (rate * 60.), period, gate, stop);
     // A hold must end before a rest. Stop at the final active frame's start
     // so even a partial PCM block never extends a tail beyond the file.
     std::vector<int> soundEnd(frames.size());

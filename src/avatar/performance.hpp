@@ -27,6 +27,13 @@ struct Performance {
         };
         auto phrase = [&](int i) { return mix(mode(i, r.previousRoute), mode(i, r.route), r.routeMix); };
         vec3 weights = mix(phrase(index - 1), phrase(index), smoothstep(.0f, .74f, bar));
+        // During the refrain the singer frees both hands. Keep the choice
+        // of dance and the changeover on the same clock as the music.
+        auto dance = [song](int route) {
+            return (route ? route < 0 : song % 2 == 0) ? vec3(0, 1, 0) : vec3(0, 0, 1);
+        };
+        auto refrain = mix(dance(r.previousRoute), dance(r.route), r.routeMix);
+        weights += (refrain - vec3(1, 0, 0)) * (clamp(r.chorus, 0.f, 1.f) * weights.x);
         sing = weights.x;
         cute = weights.y;
         cool = weights.z;

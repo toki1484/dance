@@ -455,21 +455,27 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
     }
     check(bool(out), "Cannot write PCM");
     size_t next = 0;
+    const int firstGate = game.gate;
     double runtime = clip && !source ? 20 : game.seconds(game.finishBeat) + 4;
     for (int frame = 0; frame < fps * runtime; frame++) {
         float time = float(frame) / fps;
         double beat = (frame / double(fps) - 2) * game.tempo() / 60;
         // Simulate leaning to the side, then returning to the centre.
-        float phase = float(std::remainder(beat - 12, 32.));
-        auto gesture = [](float b) { return 1.f - smoothstep(.7f, 3.05f, std::abs(b)); };
-        float x = 23.f * (gesture(16.f - std::abs(phase)) - gesture(phase));
+        double gate = firstGate + 16 * std::round((beat - firstGate) / 16.);
+        double back = std::min(gate + 4, std::floor(game.musicEnd - .5));
+        float x = 0;
+        if (gate >= firstGate && gate < game.musicEnd) {
+            float enter = smoothstep(-.7f, .3f, float(beat - gate));
+            float leave = back > gate ? smoothstep(-.65f, .35f, float(beat - back)) : 0;
+            x = ((int(gate) - firstGate) % 32 ? 24.f : -24.f) * enter * (1 - leave);
+        }
         stage.lean = x;
         stage.tracked = true;
         if (beat >= 0) {
             stage.mode = beat < game.finishBeat ? Playing : Result;
             while (next < game.notes.size() && game.notes[next].beat <= beat) {
                 auto& n = game.notes[next++];
-                game.tick(n.beat, x);
+                game.advance(n.beat);
                 game.press(n.lane);
             }
             game.tick(beat, x);
@@ -490,14 +496,15 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
 // Render the same timestamp through both viewport layouts. All controls
 // and charts belong to the game. Only this test harness simulates presses.
 void samples(Stage& st, Avatar& a, bool save) {
-    const float t[] = {0,     2.25f, 4.1f,   8.16f,  9.32f,  14.12f, 17.2f,  0,      104, 16.5f,
-                       18.5f, 20.4f, 22.4f,  0,      0,      32.55f, 0,      0,      0,   23,
-                       104,   4.2f,  16.45f, 10.35f, 14.24f, 16.34f, 30.18f, 30.58f, 0,   104,
-                       34.2f, 6.35f, 8.54f,  13.34f, 29.32f, 14.84f, 31.33f, 19.25f};
+    const float t[] = {0,      2.25f,  4.1f,   8.16f,  9.32f,  14.12f, 17.2f, 0,     104,   16.5f, 18.5f,
+                       20.4f,  22.4f,  0,      0,      32.55f, 0,      0,     0,     23,    104,   4.2f,
+                       16.45f, 10.35f, 14.24f, 16.34f, 30.18f, 30.58f, 0,     104,   34.2f, 6.35f, 8.54f,
+                       13.34f, 29.32f, 14.84f, 31.33f, 19.25f, 68.5f,  68.5f, 68.5f, 68.5f, 68.5f, 68.5f,
+                       68.5f,  68.5f,  68.5f,  68.5f,  12.4f,  12.5f,  70.5f, 72.5f, 76.5f, 80.5f, 74.95f};
     for (int j = 0; j < int(std::size(t)); j++) {
         auto& g = st.game;
         bool easy = j == 13 || (j >= 17 && j <= 21);
-        g.start(j >= 9 ? 7 : 0, easy ? 0 : j >= 9 ? 2 : 1);
+        g.start(j >= 38 && j < 48 ? j - 38 : j >= 9 ? 7 : 0, easy ? 0 : j >= 9 ? 2 : 1);
         st.help = j == 16 || j == 18;
         bool menu = st.help || j == 0 || j == 7 || j == 13 || j == 14 || j == 17;
         st.albumOpen = j == 28;
@@ -511,9 +518,11 @@ void samples(Stage& st, Avatar& a, bool save) {
         auto lean = [&](double b) {
             if (!st.tracked)
                 return 0.f;
-            if (std::abs(b - 12) <= .5)
-                return -23.f;
-            return std::abs(b - 28) <= .5 ? 23.f : 0.f;
+            if (j == 49 || b < 12 || std::fmod(b, 16.) < 12)
+                return 0.f;
+            if (j >= 38 && j < 48)
+                return j % 2 ? 23.f : -23.f;
+            return b < 16 ? -23.f : 23.f;
         };
         st.controls = j >= 17 ? Controls::DualSense : j == 13 ? Controls::XInput : Controls::Keyboard;
         st.paused = j == 21;
@@ -543,8 +552,15 @@ void samples(Stage& st, Avatar& a, bool save) {
                 check(j != 23 || st.fx.choice > .9f, "Missing route prompt");
                 check(j != 24 || st.fx.route == -1, "Missing LOVE");
                 check(j != 25 || st.fx.highFive > .9f, "Missing high five");
-                check(t[j] < 28 || st.fx.route == 1, "Missing BEAT");
-                if (j >= 31) {
+                check(j >= 38 || t[j] < 28 || st.fx.route == 1, "Missing BEAT");
+                if (j >= 38 && j != 48 && j != 49) {
+                    check(st.fx.chorus == 1 && st.chorus == 1, "Missing chorus");
+                    if (j != 54)
+                        check(j == 50 ? st.jump == 0 : st.jump > .98f, "Missing four-beat jump");
+                }
+                if (j == 48 || j == 49)
+                    check(g.headGrade == (j == 48 ? 0 : 3), "Unexpected head grade");
+                if (j >= 31 && j < 38) {
                     bool singing = j == 31 || j == 32;
                     check((a.micSize > 0) == singing && st.microphone.vertices.empty() != singing,
                           "Mic cue missed");
@@ -634,6 +650,8 @@ void liveTest(Stage& st, Avatar& dancer) {
     st.mode = Playing;
     auto& g = st.game;
     g.start(7, 2);
+    // Baseline travel is measured without the high-five overlay on beat 16.
+    g.gate = 28;
     for (auto& n : g.notes) {
         if (n.beat > 16.5)
             break;
@@ -641,9 +659,11 @@ void liveTest(Stage& st, Avatar& dancer) {
         g.press(n.lane);
     }
     check(g.live.level == 4 && g.live.percent() == 100, "Maximum live level not reached");
-    float peak = 0, back = 0;
-    for (float b : {16.5f, 18.5f, 20.5f, 22.5f}) {
+    float peak = 0, back = 0, leap = 0, landing = 0;
+    for (float b : {16.5f, 18.5f, 20.5f, 22.5f, 68.5f, 70.5f, 72.5f}) {
         g.beat = b;
+        if (b >= 68)
+            g.gate = 76;
         st.make(dancer, 0);
         auto full = renderPair(target, array, st, dancer, eyes);
         auto bare = renderPair(target, array, st, empty, eyes);
@@ -666,6 +686,15 @@ void liveTest(Stage& st, Avatar& dancer) {
         }
         if (b == 20.5f)
             back = disparity;
+        if (b == 70.5f) {
+            landing = disparity;
+            check(st.jump == 0, "Missing landing between chorus jumps");
+        } else if (b >= 68) {
+            leap = b == 68.5f ? disparity : std::min(leap, disparity);
+            auto lift = st.singerShift - st.floorShift;
+            check(st.jump > .98f && length(lift - Concert::standUp * 13.3f) < .01f,
+                  "Missing enlarged chorus jump");
+        }
         if (b == 18.5f || b == 22.5f) {
             int side = b == 18.5f ? 1 : -1;
             check(side * st.singerShift.x > 2, "Missing portrait travel");
@@ -674,6 +703,7 @@ void liveTest(Stage& st, Avatar& dancer) {
         }
     }
     check(peak > 2.f && peak - back > 2.4f, "Insufficient depth change on the jump");
+    check(leap > 2.f && leap - landing > 2.4f, "Insufficient chorus depth on successive jumps");
     glDeleteTextures(1, &array);
 
     for (int size : {0, 1, 2}) {
