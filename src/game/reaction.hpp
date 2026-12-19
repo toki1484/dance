@@ -1,4 +1,5 @@
 #pragma once
+#include "chorus.hpp"
 
 // Presentation snapshot shared by the dancer and stage for both eyes.
 // Gaze follows the viewer in screen space. Route is -1 LOVE, +1 BEAT.
@@ -8,6 +9,7 @@ struct Reaction {
     float routeMix = 1.f;
     float chorus = 0;
     int variant = 0;
+    ChorusMove solo;
     // Age in beats, indexed by the avatar's left and right hands.
     float touch[2] = {-1.f, -1.f};
 };

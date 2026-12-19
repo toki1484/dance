@@ -77,6 +77,7 @@ struct Track {
         play.difficulty = game.difficulty;
         play.localBpm = analysis.bpm;
         play.highlights = analysis.highlights;
+        play.localStyle = int(key % 10);
         play.variant = 1 + int((key / 10) % 15);
         play.musicEnd = 4 + duration * play.localBpm / 60;
         play.prepareGates();

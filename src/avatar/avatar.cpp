@@ -2,6 +2,7 @@
 #include "costume.hpp"
 #include "performance.hpp"
 #include "choreography.hpp"
+#include "solo.hpp"
 #include "avatar_source.hpp"
 #include <nlohmann/json.hpp>
 #include <cstring>
@@ -586,7 +587,10 @@ void Avatar::applyExpressions(float beat, float energy, float jump, const Reacti
     // Keep the eyes open during a stream of perfect hits. Carry those accents
     // on the smile and brows, saving a full happy face for the cadence.
     float wink = pulse(7.47f, .18f, .3f + .31f * cute, .21f) * (1 - .8f * cool);
+    if (reaction.solo.style == 2)
+        wink = std::max(wink, reaction.solo.pose * (1 - reaction.highFive));
     float other = cute * std::max(pulse(13.2f, .18f, .38f, .22f), pulse(25.5f, .2f, .4f, .23f));
+    other *= 1 - wink;
     wink = std::max(wink, reaction.cheer * (1 - other)) * (1 - blink);
     float joy = std::max(pulse(15.4f, .28f, .28f, .26f), pulse(31.2f, .24f, .32f, .29f));
     joy = std::max({joy * (1 - .6f * cool), reaction.highFive, .7f * clamp(jump, 0.f, 1.f)});
@@ -644,7 +648,7 @@ void Avatar::applyExpressions(float beat, float energy, float jump, const Reacti
     float gain = (1 - joy) / std::max(1.f, mouth);
     for (int k = Aa; k <= Oh; ++k)
         weights[k] *= gain;
-    float smile = std::max({wink, other, reaction.perfect, cute});
+    float smile = std::max({wink, other, reaction.perfect, cute, reaction.solo.reach});
     float rest = std::max(joy, 1 - mouth * gain);
     weights[OpenSmile] = joy + (morphs[OpenSmile].empty() ? 0 : .31f * smile * (rest - joy));
     weights[Smile] = (.42f + .55f * smile) * (1 - .66f * cool) * (rest - weights[OpenSmile]);
@@ -751,6 +755,8 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     const float step = sinf(phase * .5f);
     const float air = smoothstep(0.f, 1.f, jump);
     const float five = reaction.highFive;
+    float gaze = clamp(reaction.gaze, -1.f, 1.f);
+    const SoloPose solo(reaction.solo, five, gaze);
     const float invite = reaction.choice;
     const float sing = p.sing, cute = p.cute, cool = p.cool;
     const float strength = clamp(energy, 0.f, 1.f);
@@ -804,12 +810,21 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     yaw *= 1 - .66f * air * chorus;
     wind *= 1 - .63f * air * chorus;
     dip *= 1 - .66f * air * chorus;
+    // Settle onto a support leg. Pull the shoulder forward on a
+    // reach and counter-rotate the chest during a pivot.
+    const auto& mark = solo.mark;
+    float lead = solo.side;
+    yaw = solo.mixMark(yaw, -.14f * lead, -.09f * solo.twist, -.16f * lead);
+    bank = solo.mixMark(bank, .36f * mark.bank * lead, .036f * lead, -.04f * lead);
+    wind = solo.mixMark(wind, .097f * lead, .22f * solo.twist, .067f * lead);
+    dip = solo.mixMark(dip, mark.lean + .01f * p.pulse, .015f, .192f + .014f * p.pulse);
     mat4 pelvis = rot(yaw * (1 - .73f * five), Y) * rot(bank - .105f * air * slow, Z);
     pelvis = blend(pelvis, rot(.32f, Y) * rot(-.223f, Z), cover);
     set("hips", pelvis);
-    mat4 spine =
-        rot(-.17f * roll + .156f * sing * p.turn + .21f * cute * p.turn - .16f * snap + .24f * diagonal, Z) *
-        rot(tilt + dip + .074f * five, X) * rot(wind - .125f * sing * p.turn, Y);
+    float lean = -.17f * roll + .156f * sing * p.turn + .21f * cute * p.turn - .16f * snap + .24f * diagonal;
+    lean = solo.mixMark(lean, .64f * mark.bank * lead, -.046f * lead, -.073f * lead);
+    mat4 spine = rot(lean, Z) * rot(tilt + dip + .074f * five, X) *
+                 rot(wind - .125f * sing * p.turn * (1 - solo.amount), Y);
     spine = blend(spine, rot(-.023f, Z) * rot(-.06f, Y) * rot(.01f + tilt, X), cover);
     set("spine", spine);
     // The face addresses the audience through a shoulder turn.
@@ -817,16 +832,19 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     float headTilt = -.33f * cute * p.turn - .24f * cheek - .19f * sing * slow + .17f * listen + .06f * snap -
                      .13f * diagonal;
     headTilt -= .105f * score.sway * drive;
+    headTilt = solo.mixMark(headTilt, mark.tilt * lead, -.09f * lead, .201f * lead);
+    pitch -= .09f * solo.reach;
     mat4 head = rot(pitch - .092f * crowd - .072f * five, X) * rot(headTilt - .12f * reaction.cheer, Z) *
                 rot(-.73f * (yaw + wind) + .14f * sing * p.turn, Y);
     head = blend(head, rot(-.49f - tilt, X) * rot(.49f, Z) * rot(-.18f, Y), cover);
-    float gaze = clamp(reaction.gaze, -1.f, 1.f);
+    head = rot(.51f * solo.twist * solo.turn, Y) * head;
+    gaze *= 1 - solo.turn;
     vec3 front = mat3(pelvis * spine * head) * Z;
     float look = .42f * gaze - .8f * std::abs(gaze) * atan2f(front.x, front.z);
     head = rot(clamp(look, -.6f, .6f), Y) * head;
     set("head", head);
-    set("Orbit.skirt", rot(-.23f * p.turn - .19f * wind, Y) * rot(.14f * roll - .09f * cover, Z) *
-                           rot(-.255f * cover - .14f * air, X));
+    set("Orbit.skirt", rot(-.23f * p.turn - .19f * wind - .31f * solo.twist * solo.turn, Y) *
+                           rot(.14f * roll - .09f * cover, Z) * rot(-.255f * cover - .14f * air, X));
 
     int frame = sing > .5f && fract(beat) > .82f ? 0 : 1;
     if (five > .4f || (cute > .5f && p.hold(3.1f, 3.7f) > .4f))
@@ -835,6 +853,8 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         frame = 3;
     else if (cool > .55f && p.pulse > .32f)
         frame = 0;
+    if (solo.style == 2 && solo.pose > .58f)
+        frame = 3;
     vec2 tile = vec2(frame % 2, frame / 2) * .5f;
     for (auto& part : parts)
         for (size_t k = 0; k < part.expressionUV.size(); ++k)
@@ -846,6 +866,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
                         .024f * cool * sinf((beat + .55f) * circleRad / 8.f));
     x += height * drive * (.013f * score.sync - .017f * chorus * score.sway);
     x = mix(x * (1 - air) * (1 - .68f * five), -.047f * height, cover);
+    x = solo.mixMark(x, lead * mark.shift * height, .022f * lead * height, .057f * lead * height);
     vec3 travel(x, height, 0);
     std::array<Step, 2> legs;
     std::array<mat4, 2> shoes;
@@ -854,6 +875,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         auto& leg = legs[i];
         const auto& q = leg.side = i ? "right" : "left";
         float flutter = .125f * sinf(.25f * phase - .88f) + .095f * s * (air + p.pulse) - .085f * wind;
+        flutter += .24f * solo.twist * solo.turn;
         set("Orbit." + q + "Curl", rot(flutter, Z) * rot(.145f * sinf(phase - .76f) - .12f * air, X));
         vec3 upper = rest(q + "UpperLeg"), knee = rest(q + "LowerLeg"), foot = rest(q + "Foot");
         leg.pivot = hips + mat3(pelvis) * (upper - hips);
@@ -861,6 +883,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         leg.shin = foot - knee;
         auto move = footwork(beat, s, sing, cute, cool);
         score.step(move, beat, s);
+        solo.foot(move, s);
         float radius = length(leg.thigh) + length(leg.shin);
         // Change the trailing leg while grounded, halfway between leaps.
         int landing = int((beat + 1.5f) / 4.f);
@@ -883,9 +906,9 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         float extension = sqrtf(std::max(0.f, radius * radius - (d.x - x) * (d.x - x) - d.z * d.z));
         travel.y = std::min(travel.y, d.y + extension);
     }
-    travel.y -=
-        height * (.007f + .026f * drive * score.tilt +
-                  (.016f * sing + .034f * cute + .049f * cool) * p.pulse + .009f * strength * (1 - air));
+    float bend = .026f * drive * score.tilt + (.016f * sing + .034f * cute + .049f * cool) * p.pulse +
+                 .009f * strength * (1 - air);
+    travel.y -= height * (.007f + solo.mixMark(bend, solo.style == 8 ? .058f : .008f, .002f, .033f));
     for (int i : {0, 1}) {
         auto& leg = legs[i];
         auto [thigh, shin] = solve(leg, travel);
@@ -900,7 +923,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     float lipOffset = bones.count("leftEye") ? .057f : melo ? .094f : .082f;
     vec3 lip(-.032f, -.032f, lipOffset + .023f);
     vec3 tip = (rest("head") - shoulderCenter) / height + mat3(head) * lip;
-    float mic = sing * (1 - cover) * (1 - five);
+    float mic = sing * (1 - cover) * (1 - five) * (1 - solo.amount);
     micSize = 0;
     for (int i : {0, 1}) {
         float s = i ? -1.f : 1.f;
@@ -945,6 +968,8 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         reach.y += chorus * clamp(score.hands[i].y * .95f, -.125f, .06f);
         reach.x -= s * chorus * score.hands[i].y * .26f;
         target = mix(target, reach, air * (1 - .76f * sing) * .96f * free);
+        auto accent = solo.hand(s);
+        target = target * (1 - solo.amount) + accent.wrist;
         vec3 clap = i ? vec3(-.126f, .043f, .209f) : vec3(.19f, -.122f, .053f);
         target = mix(target, clap, five);
         target.x = clamp(target.x, -.266f, .266f);
@@ -968,24 +993,31 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         float fist = clamp(.86f * cool * (1 - weight) + .79f * paw + peace + point + std::max(0.f, -gesture) +
                                (i ? mic : 0),
                            0.f, 1.f);
+        peace = peace * (1 - solo.amount) + solo.pose * (accent.shape == SoloPose::Peace);
+        point = point * (1 - solo.amount) + solo.pose * (accent.shape == SoloPose::Point);
+        fist = fist * (1 - solo.amount) + solo.pose * (accent.shape != SoloPose::Open);
         vec3 dir = normalize(arm.lower * vec4(s, 0, 0, 0));
         dir = mix(dir, vec3(-.26f * s, 1, .16f), std::max({cheek, point, peace}));
         dir = mix(dir, vec3(-.95f * s, .62f, 0), heart);
         dir = mix(dir, vec3(.25f * s, -.68f, .53f), paw);
         dir = mix(dir, vec3(-.17f, .89f, .2f), i ? mic : 0.f);
         dir = mix(dir, vec3(.17f * s, .97f, .25f), i ? five : 0.f);
+        dir = dir * (1 - solo.amount) + accent.fingers;
         if (length(dir) < .01f)
             dir = Y;
         float roll = .2f * sinf(phase - .37f) + 1.27f * std::max({cheek, heart, i ? five : 0.f}) -
                      (i ? mic : 0) * .86f;
+        roll = solo.mixMark(roll, accent.shape == SoloPose::Peace ? 1.36f : .48f, .15f, 1.43f);
         mat4 hand = transpose(arm.lower) * aim(X * s, dir) * rot(roll, X);
         hand = blend(hand, rot(s * (i ? -.09f : -.3f), Z), cover);
         set(q + "Hand", hand);
         for (const std::string finger : {"Index", "Middle", "Ring", "Little"}) {
             bool index = finger == "Index", middle = finger == "Middle";
             float curl = fist * (1 - (index ? std::max(peace, point) : middle ? peace : 0));
-            float split = index ? .24f : middle ? -.24f : 0.f;
-            set(q + finger + "Proximal", rot(-s * (.05f + curl * .97f), Z) * rot(s * split * peace, Y));
+            float split = index ? -.27f : middle ? .27f : 0.f;
+            float fan = index ? -.213f : middle ? -.051f : finger == "Ring" ? .07f : .218f;
+            set(q + finger + "Proximal",
+                rot(-s * (.05f + curl * .97f), Z) * rot(s * (split * peace + solo.reach * fan), Y));
             set(q + finger + "Intermediate", rot(-s * (.06f + curl * 1.31f), Z));
             set(q + finger + "Distal", rot(-s * curl * .82f, Z));
         }
@@ -1002,8 +1034,18 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     float support = std::min(nodes[bones.at("leftFoot")].world[3].y, nodes[bones.at("rightFoot")].world[3].y);
     vec3 base = center + Y * (support - ankleY);
     const float scaleMM = placement.height() / height;
-    mat4 stage = shift({x * scaleMM, placement.y(), placement.z()}) * rot(radians(25.f), X) * facing *
-                 scale(mat4(1), vec3(scaleMM)) * shift(-base);
+    // Spin the whole rig around its planted ankle in the plane of
+    // the tilted stage. Skin, normals, note endpoints and shadows use
+    // the same transform. Anchor to the solved foot for nonstandard VRMs.
+    vec3 offset(x * scaleMM, 0, 0);
+    if (solo.turn > 0) {
+        auto foot = bones.at(lead > 0 ? "leftFoot" : "rightFoot");
+        vec3 pivot = mat3(facing) * (vec3(nodes[foot].world[3]) - base);
+        offset = mix(offset, -scaleMM * vec3(pivot.x, 0, pivot.z), solo.turn);
+    }
+    mat4 stage = shift({0, placement.y(), placement.z()}) * rot(radians(25.f), X) *
+                 rot(reaction.solo.angle, Y) * shift(offset) * facing * scale(mat4(1), vec3(scaleMM)) *
+                 shift(-base);
     ankles[0] = stage * nodes[bones.at("leftFoot")].world[3];
     ankles[1] = stage * nodes[bones.at("rightFoot")].world[3];
     for (int i : {0, 1}) {

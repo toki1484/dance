@@ -111,6 +111,7 @@ static void checkTrack() {
         g.difficulty = level;
         track.start(g);
         assert(g.id == 7 && g.difficulty == level && g.tempo() == track.analysis.bpm);
+        assert(g.localStyle == int(track.key % 10));
         assert(g.highlights == track.analysis.highlights && g.variant == 1 + int((track.key / 10) % 15));
         assert(g.beat == 0 && g.hp == 100 && g.score == 0 &&
                g.notes.size() == track.analysis.charts[level].size());
@@ -179,7 +180,7 @@ static void checkTrack() {
     }
     g.start(g.id);
     assert(g.tempo() == songs[7].bpm && g.localBpm == 0 && g.finishBeat == endBeat);
-    assert(g.highlights.empty() && g.variant == 0);
+    assert(g.highlights.empty() && !g.localStyle && g.variant == 0);
     assert(!g.over() && g.hp == 100 && g.notes.size() == chart(7).size());
 }
 

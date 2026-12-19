@@ -1,5 +1,6 @@
 #pragma once
 #include "live_meter.hpp"
+#include "chorus.hpp"
 #include <array>
 #include <vector>
 #include <cmath>
@@ -208,7 +209,7 @@ struct Game {
     // Built-in tracks double the lead and add sixteenth hats for bars 17-24.
     // Imported weights start at the first audio sample after the count-in.
     std::vector<float> highlights;
-    int variant = 0;
+    int variant = 0, localStyle = 0;
     float chorusAt(double b) const {
         if (!std::isfinite(b) || b < 4 || b >= musicEnd)
             return 0;
@@ -223,6 +224,20 @@ struct Game {
             return 0;
         size_t k = size_t(i);
         return highlights[k] + (highlights[k + 1] - highlights[k]) * ease(i - k);
+    }
+    ChorusMove soloAt(double b) const {
+        static_assert(std::size(ChorusMove::bars) == std::size(songs));
+        float power = chorusAt(b);
+        if (power <= 0 || (localBpm <= 0 && b < 68))
+            return {};
+        int bar = int(b / 4) - 1;
+        int start = (bar + 1) * 4;
+        bool fullBar = true;
+        if (localBpm > 0)
+            for (int i = 0; i <= 4; ++i)
+                fullBar &= chorusAt(start + i) >= .7f;
+        return ChorusMove::sample(localBpm > 0 ? localStyle : id, variant, bar, float(b - start), power,
+                                  fullBar);
     }
     double tempo() const { return localBpm > 0 ? localBpm : songs[id].bpm; }
     bool noFail() const { return difficulty == 0; }

@@ -34,6 +34,7 @@ class Duet {
         }
         r.chorus = g.chorusAt(g.beat);
         r.variant = g.variant;
+        r.solo = g.soloAt(g.beat);
         r.previousRoute = g.previousRoute;
         r.routeMix = ramp((g.beat - g.chosenAt) / .7);
         if (g.gate < g.musicEnd)

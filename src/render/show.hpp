@@ -5,6 +5,7 @@
 // separate airborne offset while the moving platform keeps its contact plane.
 struct Show : Highway {
     float energy = 0, jump = 0, chorus = 0;
+    ChorusMove solo;
     vec3 floorShift{}, singerShift{};
     std::array<vec3, 2> palms{};
     vec2 face{};
@@ -20,15 +21,10 @@ struct Show : Highway {
     void rehearse(const Game& game, bool playing) {
         energy = playing ? game.live.power(beat) : 0.f;
         chorus = playing ? game.chorusAt(beat) : 0.f;
-        // Share the time of takeoff, suspension and landing with the rig.
-        // Each chorus bar has its own leap, including the opening downbeat.
-        auto arc = [&](float period, float duration) {
-            float t = std::remainder(beat - .5f, period) / duration;
-            return std::max(0.f, 1.f - t * t);
-        };
-        float regular = smoothstep(.32f, 1.f, energy) * arc(8.f, .73f);
-        float leap = (.77f + .23f * energy) * arc(4.f, .77f);
-        jump = mix(regular, leap, chorus);
+        solo = playing ? game.soloAt(beat) : ChorusMove{};
+        float t = std::remainder(beat - .5f, 8.f) / .73f;
+        float regular = smoothstep(.32f, 1.f, energy) * std::max(0.f, 1.f - t * t);
+        jump = regular * (1 - chorus) + (.77f + .23f * energy) * solo.jump;
     }
     void measure(const Avatar& dancer) {
         bounds = {};
@@ -72,14 +68,16 @@ struct Show : Highway {
         float retreat = .5f * (1.f - wave) * std::max(0.f, placement.slide());
         float forward = amount * (6.f * wave - 2.f + 5.f * launch * launch - retreat) +
                         (placement.depth == 0 ? 2.f : 5.2f) * jump;
-        // At the hook, compress the figure eight into alternating four-beat
-        // lunges. Use the side steps to wind up the next jump in real depth.
-        // Only the dancer and platform move. The eye projections stay fixed.
+        // Back up before an invitation. The torso leads the hand by a
+        // fraction of a beat, then stays close until the fingers withdraw.
+        // Keep a spin near the centre and let its supporting foot pivot.
         const float drive = mix(energy, .72f + .28f * energy, chorus);
         const float scale = placement.depth == 0 ? .56f : 1.f;
-        const float surge = cosf(2 * theta);
-        const float lunge = scale * (.79f + .21f * energy) * (14.f * surge - 3.6f + 6.f * jump);
-        forward = mix(forward, lunge, chorus);
+        const float advance = 24.f * solo.approach - 11.f * solo.retreat + 14.f * solo.pose + 25.f * solo.jump;
+        float stageZ = mix(-11.f + 4.f * wave, -9.f, solo.turn);
+        stageZ = mix(stageZ, -12.f, std::max(solo.approach, solo.pose));
+        forward = mix(forward, scale * (.79f + .21f * energy) * (stageZ + advance), chorus);
+        across *= 1 - std::max({solo.turn, solo.approach, .82f * solo.pose, .9f * solo.jump});
         float room = std::min(placement.frontLimit() - bounds.front - .35f,
                               bounds.clearance + .46631f * (lift - 5.f * drive) - .35f);
         float z = std::min(forward, room);
@@ -106,12 +104,13 @@ struct Show : Highway {
             } else
                 x = (low + high) * .5f;
         }
-        float rise = drive * (2.2f * sinf(theta * 2.f) - 1.6f) - mix(.46631f, .24f, drive) * z;
+        float rise =
+            drive * (2.2f * sinf(theta * 2.f) * (1 - solo.turn) - 1.6f) - mix(.46631f, .24f, drive) * z;
         float ceiling = (wide ? 54.7f : 55.5f) - bounds.top - .25f * std::max(0.f, z);
         float air = jump * (placement.depth == 0 ? 7.f : wide ? 11.f : 10.f) * (1.f + .33f * chorus);
         float y = lift + rise + .52f * air;
         if (drive)
-            y = clamp(y, lift - 5.f, std::max(lift - 5.f, ceiling));
+            y = clamp(y, lift - 5.f * drive, std::max(lift - 5.f * drive, ceiling));
         singerShift = vec3(x, y, z);
         face = vec2(x, y + placement.y() + .8f * placement.height());
         maxDepth = placement.frontLimit() - .25f;
@@ -332,11 +331,69 @@ struct Show : Highway {
         }
     }
 
+    // Two ribbons follow the turn at waist height. Only the near tips
+    // pass in front of the performer, below the shoulders.
+    void turnRibbons(Placement place) {
+        const vec3 waist = singerShift + vec3(0, place.y() + .45f * place.height(), place.z() + 11.f);
+        for (int side : {-1, 1}) {
+            Color tint = jewel(side > 0 ? gold : songs[solo.style].accent, side + 2);
+            auto path = [&](float t) {
+                float a = solo.angle + (side < 0 ? .5f * circleRad : 0) - solo.hand * t * 3.6f;
+                return waist + vec3(18.f * sinf(a), 8.f - 13.f * t - 3.4f * cosf(a), 17.f * cosf(a));
+            };
+            vec3 p = path(0);
+            for (int k = 1; k <= 32; ++k) {
+                float t = k / 32.f;
+                vec3 q = path(t);
+                float alpha = solo.turn * (1 - t);
+                bool inFront = p.z > waist.z + 1;
+                if (room(p).x > 1.4f && room(q).x > 1.4f && p.z < maxDepth - 1 && q.z < maxDepth - 1) {
+                    auto& ribbon = inFront ? glow : lights;
+                    ribbon.line(p, q, .28f + 1.04f * alpha, rgba(tint, .51f * alpha));
+                    ribbon.line(p, q, .23f, rgba(snow, .76f * alpha));
+                    if (k == 1)
+                        sparkle(ribbon, p, 1.36f, snow, solo.turn);
+                }
+                p = q;
+            }
+        }
+    }
+
+    // A small constellation opens around each offered palm, leaving the
+    // fingers and the eyes clear. Do not draw a flat target over the model.
+    void invitation() {
+        float a = smoothstep(.45f, 1.f, solo.reach);
+        for (int i : {0, 1}) {
+            float s = i ? -1.f : 1.f;
+            if (!solo.twoHands() && s != solo.hand)
+                continue;
+            vec3 p = singerShift + palms[i];
+            Color tint = jewel(songs[solo.style].accent, i);
+            for (int k = 0; k < 6; ++k) {
+                float r = (3.8f + .57f * (k % 3)) * (.68f + .32f * a);
+                float phi = k * circleRad / 6 + s * beat * .95f;
+                vec3 point = p + vec3(r * cosf(phi), r * sinf(phi), -1.85f + 1.4f * sinf(phi * 2));
+                float size = .62f + .43f * cosf(beat * circleRad + k * 1.7f);
+                auto space = room(point);
+                if (std::min(space.x, space.y) < size || point.z > maxDepth || point.y > 48.f)
+                    continue;
+                sparkle(glow, point, size, k % 2 ? snow : gold, a * .93f);
+                halo(glow, point, 2.8f * size, 2.8f * size, tint, a * .5f);
+            }
+        }
+    }
+
     // Orbiting light trails wrap behind and in front of the skirt. The
     // camera and note timing never move with the performer.
     void lightShow(Placement place) {
-        if (chorus > .005f)
-            chorusFountains(chorus * (.72f + .28f * energy));
+        if (chorus > .005f) {
+            if (solo.turn > .005f)
+                turnRibbons(place);
+            if (solo.reach > .45f)
+                invitation();
+            float power = 1 - .75f * std::max(solo.turn, solo.reach);
+            chorusFountains(chorus * power * (.72f + .28f * energy));
+        }
         if (energy < .005f)
             return;
         const float orbit = smoothstep(.2f, .58f, energy);

@@ -496,11 +496,13 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
 // Render the same timestamp through both viewport layouts. All controls
 // and charts belong to the game. Only this test harness simulates presses.
 void samples(Stage& st, Avatar& a, bool save) {
-    const float t[] = {0,      2.25f,  4.1f,   8.16f,  9.32f,  14.12f, 17.2f, 0,     104,   16.5f, 18.5f,
-                       20.4f,  22.4f,  0,      0,      32.55f, 0,      0,     0,     23,    104,   4.2f,
-                       16.45f, 10.35f, 14.24f, 16.34f, 30.18f, 30.58f, 0,     104,   34.2f, 6.35f, 8.54f,
-                       13.34f, 29.32f, 14.84f, 31.33f, 19.25f, 68.5f,  68.5f, 68.5f, 68.5f, 68.5f, 68.5f,
-                       68.5f,  68.5f,  68.5f,  68.5f,  12.4f,  12.5f,  70.5f, 72.5f, 76.5f, 80.5f, 74.95f};
+    // Frames 38–47 capture the ten signature poses in song order.
+    const float t[] = {0,     2.25f, 4.1f,   8.16f,  9.32f,  14.12f, 17.2f,  0,      104,   16.5f,
+                       18.5f, 20.4f, 22.4f,  0,      0,      32.55f, 0,      0,      0,     23,
+                       104,   4.2f,  16.45f, 10.35f, 14.24f, 16.34f, 30.18f, 30.58f, 0,     104,
+                       34.2f, 6.35f, 8.54f,  13.34f, 29.32f, 14.84f, 31.33f, 19.25f, 74,    78,
+                       70,    74,    74,     94,     70,     78,     78,     78,     12.4f, 12.5f,
+                       68.8f, 72.6f, 74.f,   80.5f,  86.f,   85.34f, 87.15f};
     for (int j = 0; j < int(std::size(t)); j++) {
         auto& g = st.game;
         bool easy = j == 13 || (j >= 17 && j <= 21);
@@ -555,8 +557,12 @@ void samples(Stage& st, Avatar& a, bool save) {
                 check(j >= 38 || t[j] < 28 || st.fx.route == 1, "Missing BEAT");
                 if (j >= 38 && j != 48 && j != 49) {
                     check(st.fx.chorus == 1 && st.chorus == 1, "Missing chorus");
-                    if (j != 54)
-                        check(j == 50 ? st.jump == 0 : st.jump > .98f, "Missing four-beat jump");
+                    if (j < 48)
+                        check(st.fx.solo.style == j - 38 && st.fx.solo.pose == 1, "Missing song signature");
+                    check(j == 50 ? st.jump > .98f : st.jump == 0, "Unexpected jump in chorus");
+                    check(j != 52 || st.fx.solo.reach == 1, "Missing invitation");
+                    check(j != 53 || st.fx.highFive > .9f, "Chorus interrupted high five");
+                    check(j < 54 || st.fx.solo.turn == 1, "Missing pivot");
                 }
                 if (j == 48 || j == 49)
                     check(g.headGrade == (j == 48 ? 0 : 3), "Unexpected head grade");
@@ -659,11 +665,11 @@ void liveTest(Stage& st, Avatar& dancer) {
         g.press(n.lane);
     }
     check(g.live.level == 4 && g.live.percent() == 100, "Maximum live level not reached");
-    float peak = 0, back = 0, leap = 0, landing = 0;
-    for (float b : {16.5f, 18.5f, 20.5f, 22.5f, 68.5f, 70.5f, 72.5f}) {
+    float peak = 0, back = 0, leap = 0, landing = 0, palm = 0;
+    for (float b : {16.5f, 18.5f, 20.5f, 22.5f, 68.8f, 70.5f, 72.6f, 74.f, 85.f, 86.f, 87.f}) {
         g.beat = b;
         if (b >= 68)
-            g.gate = 76;
+            g.gate = b >= 76 ? 92 : 76;
         st.make(dancer, 0);
         auto full = renderPair(target, array, st, dancer, eyes);
         auto bare = renderPair(target, array, st, empty, eyes);
@@ -688,12 +694,25 @@ void liveTest(Stage& st, Avatar& dancer) {
             back = disparity;
         if (b == 70.5f) {
             landing = disparity;
-            check(st.jump == 0, "Missing landing between chorus jumps");
-        } else if (b >= 68) {
-            leap = b == 68.5f ? disparity : std::min(leap, disparity);
+            check(st.jump == 0, "Missing landing after chorus jump");
+        } else if (b == 68.8f) {
+            leap = disparity;
             auto lift = st.singerShift - st.floorShift;
             check(st.jump > .98f && length(lift - Concert::standUp * 13.3f) < .01f,
                   "Missing enlarged chorus jump");
+        }
+        if (b == 72.6f || b == 74.f) {
+            float z = st.singerShift.z + st.palms[st.solo.hand > 0 ? 0 : 1].z;
+            if (b == 72.6f)
+                palm = z;
+            else {
+                std::cerr << "Hand comes forward from " << palm << " to " << z << " mm\n";
+                check(z > 22.f && z - palm > 12.f && z < st.placement.frontLimit(), "Missing forward reach");
+            }
+        }
+        if (b >= 85) {
+            auto planted = dancer.ankles[st.solo.hand > 0 ? 0 : 1];
+            check(st.jump == 0 && st.solo.turn == 1 && std::abs(planted.x) < .01f, "Turn lost its pivot");
         }
         if (b == 18.5f || b == 22.5f) {
             int side = b == 18.5f ? 1 : -1;
@@ -703,7 +722,7 @@ void liveTest(Stage& st, Avatar& dancer) {
         }
     }
     check(peak > 2.f && peak - back > 2.4f, "Insufficient depth change on the jump");
-    check(leap > 2.f && leap - landing > 2.4f, "Insufficient chorus depth on successive jumps");
+    check(leap > 2.f && leap - landing > 2.4f, "Insufficient chorus depth on the jump");
     glDeleteTextures(1, &array);
 
     for (int size : {0, 1, 2}) {
