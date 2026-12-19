@@ -780,6 +780,13 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     const float listen = sing * p.hold(6.98f, 7.42f, .44f);
     const float cheek = cute * std::max(p.hold(.91f, 1.8f), p.hold(6.93f, 7.54f));
     const float heart = cute * p.hold(2.36f, 3.47f, .44f);
+    // Two hands gather at the chest, push towards the audience together,
+    // then sweep apart. All marks are absolute so both eyes see the same arc.
+    const float t = reaction.heartAge;
+    const float finale = smoothstep(0.f, .82f, t) * (1 - smoothstep(3.28f, 4.25f, t));
+    const float send = smoothstep(1.65f, 2.15f, t);
+    const float spread = smoothstep(2.15f, 3.04f, t);
+    const float unfold = smoothstep(2.15f, 2.76f, t);
     const float snap = cool * p.accent;
     const float phrase = fmodf(beat, 16.f);
     // Retain the cover pose for Melo, including the depth comparison in F9.
@@ -830,18 +837,24 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     // reach and counter-rotate the chest during a pivot.
     const auto& mark = solo.mark;
     float lead = solo.side;
-    yaw = solo.mixMark(yaw, -.14f * lead, -.09f * solo.twist, -.16f * lead);
-    bank = solo.mixMark(bank, .36f * mark.bank * lead, .036f * lead, -.04f * lead);
-    wind = solo.mixMark(wind, .097f * lead, .22f * solo.twist, .067f * lead);
+    // Face both palms towards the audience, even when the player switches sides.
+    const float offerTwist = solo.both ? 0.f : lead;
+    yaw = solo.mixMark(yaw, -.14f * lead, -.09f * solo.twist, -.16f * offerTwist);
+    bank = solo.mixMark(bank, .36f * mark.bank * lead, .036f * lead, -.04f * offerTwist);
+    wind = solo.mixMark(wind, .097f * lead, .22f * solo.twist, .067f * offerTwist);
     dip = solo.mixMark(dip, mark.lean + .01f * p.pulse, .015f, .192f + .014f * p.pulse);
     mat4 pelvis = rot(yaw * (1 - .73f * five), Y) * rot(bank - .105f * air * slow, Z);
     pelvis = blend(pelvis, rot(.32f, Y) * rot(-.223f, Z), cover);
+    if (finale > 0)
+        pelvis = blend(pelvis, rot(.085f - .14f * spread, Z), finale);
     set("hips", pelvis);
     float lean = -.17f * roll + .156f * sing * p.turn + .21f * cute * p.turn - .16f * snap + .24f * diagonal;
-    lean = solo.mixMark(lean, .64f * mark.bank * lead, -.046f * lead, -.073f * lead);
+    lean = solo.mixMark(lean, .64f * mark.bank * lead, -.046f * lead, -.073f * offerTwist);
     mat4 spine = rot(lean, Z) * rot(tilt + dip + .074f * five, X) *
                  rot(wind - .125f * sing * p.turn * (1 - solo.amount), Y);
     spine = blend(spine, rot(-.023f, Z) * rot(-.06f, Y) * rot(.01f + tilt, X), cover);
+    if (finale > 0)
+        spine = blend(spine, rot(-.085f + .24f * spread, Z) * rot(.045f + .049f * send, X), finale);
     set("spine", spine);
     // The face addresses the audience through a shoulder turn.
     float pitch = -.36f - tilt - .73f * dip + .052f * sinf(phase - .65f) + .036f * strength * p.pulse;
@@ -858,6 +871,10 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     vec3 front = mat3(pelvis * spine * head) * Z;
     float look = .42f * gaze - .8f * std::abs(gaze) * atan2f(front.x, front.z);
     head = rot(clamp(look, -.6f, .6f), Y) * head;
+    if (finale > 0)
+        head =
+            blend(head, rot(-.41f - .115f * send - tilt + .032f * p.pulse, X) * rot(-.21f + .41f * unfold, Z),
+                  finale);
     set("head", head);
     set("Orbit.skirt", rot(-.23f * p.turn - .19f * wind - .31f * solo.twist * solo.turn, Y) *
                            rot(.14f * roll - .09f * cover, Z) * rot(-.255f * cover - .14f * air, X));
@@ -885,6 +902,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     x += height * drive * (.013f * score.sync - .017f * chorus * score.sway);
     x = mix(x * (1 - air) * (1 - .68f * five), -.047f * height, cover);
     x = solo.mixMark(x, lead * mark.shift * height, .022f * lead * height, .057f * lead * height);
+    x = mix(x, (.023f + .033f * spread) * height, finale);
     vec3 travel(x, height, 0);
     std::array<Step, 2> legs;
     std::array<mat4, 2> shoes;
@@ -902,6 +920,14 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         auto move = footwork(beat, s, sing, cute, cool);
         score.step(move, beat, s);
         solo.foot(move, s);
+        if (finale > 0) {
+            float tuck = i ? unfold : 0;
+            move.offset = mix(move.offset,
+                              vec3(s * (.066f + .081f * tuck), .159f * tuck, .039f * s - .1f * tuck), finale);
+            move.lift = mix(move.lift, tuck, finale);
+            move.toe = mix(move.toe, .71f * tuck, finale);
+            move.swivel = mix(move.swivel, .24f * s, finale);
+        }
         float radius = length(leg.thigh) + length(leg.shin);
         // Change the trailing leg while grounded, halfway between leaps.
         int landing = int((beat + 1.5f) / 4.f);
@@ -926,7 +952,8 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     }
     float bend = .026f * drive * score.tilt + (.016f * sing + .034f * cute + .049f * cool) * p.pulse +
                  .009f * strength * (1 - air);
-    travel.y -= height * (.007f + solo.mixMark(bend, solo.style == 8 ? .058f : .008f, .002f, .033f));
+    bend = solo.mixMark(bend, solo.style == 8 ? .058f : .008f, .002f, .033f);
+    travel.y -= height * (.007f + mix(bend, .033f - .027f * send + .005f * p.pulse, finale));
     for (int i : {0, 1}) {
         auto& leg = legs[i];
         auto [thigh, shin] = solve(leg, travel);
@@ -942,6 +969,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     vec3 lip(-.032f, -.032f, lipOffset + .023f);
     vec3 tip = (rest("head") - shoulderCenter) / height + mat3(head) * lip;
     float mic = sing * (1 - cover) * (1 - five) * (1 - solo.amount);
+    mic *= 1 - smoothstep(0.f, .4f, t) * (1 - smoothstep(3.75f, 4.25f, t));
     micSize = 0;
     for (int i : {0, 1}) {
         float s = i ? -1.f : 1.f;
@@ -990,9 +1018,16 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         target = target * (1 - solo.amount) + accent.wrist;
         vec3 clap = i ? vec3(-.126f, .043f, .209f) : vec3(.19f, -.122f, .053f);
         target = mix(target, clap, five);
+        if (finale > 0) {
+            // Compensate for the tilted stage as the wrists move forward.
+            vec3 together(.053f * s, .009f + .055f * send, .15f + .088f * send);
+            vec3 open(.25f * s, .083f + .043f * s, .049f);
+            target = mix(target, mix(together, open, spread), finale);
+        }
         target.x = clamp(target.x, -.266f, .266f);
         vec3 goal = shoulderCenter + height * target;
-        Arm arm(elbow - shoulder, wrist - elbow, goal - shoulder, s, .44f + .34f * cool + .19f * heart);
+        float flare = mix(.44f + .34f * cool + .19f * heart, 1.17f - .67f * spread, finale);
+        Arm arm(elbow - shoulder, wrist - elbow, goal - shoulder, s, flare);
         mat4 upper = arm.upper, lower = transpose(arm.upper) * arm.lower;
         vec4 greet = i ? vec4(-.754f, .04f, .21f, .12f) : vec4(1.23f, .08f, .07f, .02f);
         upper = blend(upper, rot(s * greet.x, Z) * rot(-s * greet.y, Y), cover);
@@ -1028,14 +1063,26 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         roll = solo.mixMark(roll, accent.shape == SoloPose::Peace ? 1.36f : .48f, .15f, 1.43f);
         mat4 hand = transpose(arm.lower) * aim(X * s, dir) * rot(roll, X);
         hand = blend(hand, rot(s * (i ? -.09f : -.3f), Z), cover);
+        if (finale > 0) {
+            // Roll the palms inward. The thumbs meet below the curled
+            // fingertips and the wrists remain on their own sides.
+            mat4 curve = rot(-.49f, X) * rot(2.21f * s, Z) * rot(3.3f, X);
+            mat4 wave = rot(.63f * s, Z) * rot(1.33f, X);
+            hand = blend(hand, transpose(arm.lower) * blend(curve, wave, unfold), finale);
+        }
         set(q + "Hand", hand);
+        float cup = finale * (1 - unfold);
+        // VRM 0.x names the same two thumb joints one segment further along.
+        set(q + (legacy ? "ThumbProximal" : "ThumbMetacarpal"), rot(-.58f * s * cup, Z) * rot(.8f * cup, X));
+        set(q + (legacy ? "ThumbIntermediate" : "ThumbProximal"), rot(-.18f * s * cup, Z));
         for (const std::string finger : {"Index", "Middle", "Ring", "Little"}) {
             bool index = finger == "Index", middle = finger == "Middle";
             float curl = fist * (1 - (index ? std::max(peace, point) : middle ? peace : 0));
             float split = index ? -.27f : middle ? .27f : 0.f;
             float fan = index ? -.213f : middle ? -.051f : finger == "Ring" ? .07f : .218f;
-            set(q + finger + "Proximal",
-                rot(-s * (.05f + curl * .97f), Z) * rot(s * (split * peace + solo.reach * fan), Y));
+            curl = mix(curl, .57f * (1 - unfold), finale);
+            float fanAngle = mix(split * peace + solo.reach * fan, unfold * fan, finale);
+            set(q + finger + "Proximal", rot(-s * (.05f + curl * .97f), Z) * rot(s * fanAngle, Y));
             set(q + finger + "Intermediate", rot(-s * (.06f + curl * 1.31f), Z));
             set(q + finger + "Distal", rot(-s * curl * .82f, Z));
         }

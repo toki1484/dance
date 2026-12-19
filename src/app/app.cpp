@@ -118,7 +118,8 @@ void App::finish() {
         << " highFive=" << g.returns << " links=" << g.links << " medals=" << stage.medals()
         << " grades=" << g.counts[0] << "," << g.counts[1] << "," << g.counts[2] << "," << g.counts[3]
         << " headGrades=" << g.headCounts[0] << "," << g.headCounts[1] << "," << g.headCounts[2] << ","
-        << g.headCounts[3] << " palmTaps=" << g.palm.count << std::endl;
+        << g.headCounts[3] << " palmTaps=" << g.palm.count << " palmChain=" << g.palm.streak
+        << " heartFinales=" << g.palm.finales << std::endl;
 }
 
 void App::pause() {
@@ -343,9 +344,13 @@ void App::loop() {
         if (host.quit)
             break;
         const int taps = stage.game.palm.count;
+        const float priorHeart = stage.response.heartAge;
         stage.make(dancer, std::chrono::duration<float>(before - start).count());
         if (stage.game.palm.count != taps && stage.album.sound)
             feedback.highFive(stage.game.palm.side);
+        if (stage.album.sound && !stage.paused && priorHeart < Game::PalmTap::release &&
+            stage.response.heartAge >= Game::PalmTap::release)
+            feedback.heart();
         bool live = !pcOnly && xr.draw(stage, dancer, std::exchange(host.changed, false));
         if ((!live || before >= nextPreview) && !IsIconic(host.window)) {
             auto panel = host.preview(std::chrono::duration<float>(before - previousPreview).count());

@@ -15,16 +15,16 @@ struct ChorusMove {
 
     enum Action { Dance, Pose, Reach, Spin, Pivot, Jump };
     static constexpr Action bars[][8] = {
-        {Spin, Pose, Jump, Dance, Reach, Pivot, Jump, Pose},  // Lemon Orbit
-        {Reach, Pivot, Pose, Dance, Jump, Spin, Reach, Pose}, // Poolside FM
-        {Pose, Spin, Reach, Dance, Jump, Pivot, Pose, Reach}, // Peach Radio
-        {Reach, Pose, Spin, Dance, Pivot, Reach, Jump, Pose}, // Velvet Sky
-        {Jump, Pose, Reach, Dance, Spin, Jump, Pivot, Pose},  // Bubble Rush
-        {Pivot, Reach, Spin, Pose, Jump, Dance, Pose, Reach}, // Moon Taxi
-        {Pose, Pivot, Jump, Dance, Reach, Spin, Pivot, Pose}, // Pixel Picnic
-        {Jump, Reach, Pose, Dance, Spin, Pivot, Reach, Pose}, // Star Relay
-        {Spin, Reach, Pose, Dance, Pivot, Jump, Reach, Pose}, // Neon Comet
-        {Jump, Spin, Pose, Reach, Pivot, Reach, Jump, Pose},  // Supernova
+        {Spin, Pose, Reach, Dance, Reach, Pivot, Jump, Reach}, // Lemon Orbit
+        {Reach, Pivot, Pose, Dance, Jump, Spin, Reach, Reach}, // Poolside FM
+        {Pose, Spin, Reach, Dance, Jump, Reach, Pose, Reach},  // Peach Radio
+        {Reach, Pose, Spin, Dance, Pivot, Reach, Jump, Reach}, // Velvet Sky
+        {Jump, Pose, Reach, Dance, Spin, Reach, Pivot, Reach}, // Bubble Rush
+        {Pivot, Reach, Spin, Pose, Jump, Reach, Pose, Reach},  // Moon Taxi
+        {Pose, Reach, Jump, Dance, Reach, Spin, Pivot, Reach}, // Pixel Picnic
+        {Jump, Reach, Pose, Dance, Spin, Pivot, Reach, Reach}, // Star Relay
+        {Spin, Reach, Pose, Dance, Pivot, Jump, Reach, Reach}, // Neon Comet
+        {Jump, Spin, Pose, Reach, Pivot, Reach, Jump, Reach},  // Supernova
     };
 
     static ChorusMove sample(int song, int variant, int bar, float t, float power, bool fullBar) {

@@ -12,9 +12,9 @@ static double power(const Cue& cue, int side) {
     return p;
 }
 
-static void check(const Cue& cue) {
+static void check(const Cue& cue, double maxSeconds) {
     assert(cue.size() % 2 == 0);
-    assert(cue.size() > orbitfx::rate / 10 && cue.size() <= orbitfx::rate);
+    assert(cue.size() > orbitfx::rate / 10 && cue.size() <= 2 * orbitfx::rate * maxSeconds);
     assert(cue[0] == 0 && cue[1] == 0);
     assert(cue[cue.size() - 2] == 0 && cue.back() == 0);
     assert(power(cue, 0) > 0 && power(cue, 1) > 0);
@@ -24,8 +24,8 @@ static void check(const Cue& cue) {
 int main() {
     const Bank cues;
     size_t bytes = 0;
-    auto add = [&](const Cue& cue) {
-        check(cue);
+    auto add = [&](const Cue& cue, double maxSeconds = .5) {
+        check(cue, maxSeconds);
         bytes += cue.capacity() * sizeof(int16_t);
     };
     auto tap = [&](int grade, int lane, int route) -> const Cue& {
@@ -77,6 +77,13 @@ int main() {
     assert(cues.link(-1) != cues.link(1));
     assert(cues.highFive(-1) != cues.highFive(1));
     assert(tap(0, 0, -1) != tap(0, 0, 1));
-    assert(bytes < 1024 * 1024);
+    // One stereo release cue shared by every route, including neutral.
+    const auto& heart = cues.heart();
+    add(heart, .66);
+    assert(heart.size() >= 2 * orbitfx::rate * .64 && &heart == &cues.heart());
+    assert(std::all_of(heart.begin(), heart.end(), [](int16_t x) { return std::abs(int(x)) < 4096; }));
+    for (int side : {0, 1})
+        assert(power(heart, side) > heart.size() / 2 * 1200. * 1200.);
+    assert(bytes < 1152 * 1024);
     std::cout << "Stereo feedback cues: " << bytes << " bytes of PCM\n";
 }

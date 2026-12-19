@@ -38,7 +38,7 @@ static void track(int song, std::set<std::array<int, 8>>& sequences) {
         reaches += reach > .99f;
         spins += std::abs(angle) > 6;
     }
-    assert(jumps >= 1 && jumps <= 2 && poses >= 1 && reaches >= 1 && spins == 1);
+    assert(jumps >= 1 && jumps <= 2 && poses >= 1 && reaches == 3 && spins == 1);
     assert(sequences.insert(sequence).second);
     assert(!d.sample(g, 101, 0, false, false, true).solo.pose);
 }

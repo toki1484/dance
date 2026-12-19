@@ -114,13 +114,14 @@ constexpr float footY = -21.5f, footZ = -9.f;
 // note highway or the viewer's calibrated projection.
 struct Placement {
     int depth = 1, size = 0;
+    float extraHeight = 0; // Transient staging in mm. Never saved to the size preset.
     // Nominal travel towards the viewer. The posed mesh can require a
     // little extra space for a raised hand, especially at 110% scale.
     float slide() const { return depth == 0 ? -4.8f : depth == 2 ? 8.8f : 5.6f; }
     float y() const { return footY - .46630766f * slide(); }
     float z() const { return footZ + slide(); }
     int percent() const { return size == 1 ? 110 : size == 2 ? 90 : 100; }
-    float height() const { return .65f * percent(); }
+    float height() const { return .65f * percent() + extraHeight; }
     float frontLimit() const { return 27.f + depth * 3.5f; }
 };
 struct Flight {
@@ -150,8 +151,45 @@ struct Game {
     // Optional audience interaction. A two-hand offer still belongs to one
     // bar and can trigger just once. It is independent of scored head cues.
     struct PalmTap {
-        int count = 0, side = 0;
-        double at = -10;
+        int count = 0, side = 0, streak = 0, finales = 0;
+        double at = -10, changedAt = -10, finaleAt = -10, duration = 0;
+        float previous = 0;
+        static constexpr int goal = 3;
+        static constexpr float span = 4.25f, release = 2.15f;
+        static float ease(double t) {
+            float u = float(std::clamp(t, 0., 1.));
+            return u * u * (3 - 2 * u);
+        }
+        // The last four beats of the built-in track are the curtain call.
+        // Shorter imported endings compress the pose, never extend playback.
+        float age(double b) const {
+            if (!duration || b < finaleAt || b >= finaleAt + duration)
+                return -1;
+            return float((b - finaleAt) * span / duration);
+        }
+        float steps(double b) const {
+            float u = ease((b - changedAt) / 1.25);
+            float level = previous + (streak - previous) * u;
+            if (streak == goal)
+                level *= 1 - ease(((b - finaleAt) / duration - .77) / .23);
+            return level;
+        }
+        void change(int next, double b) {
+            previous = steps(b);
+            changedAt = b;
+            streak = next;
+        }
+        void hit(int direction, double b, double end) {
+            change(streak % goal + 1, b);
+            ++count;
+            side = direction;
+            at = b;
+            if (streak == goal) {
+                ++finales;
+                finaleAt = std::clamp(std::floor(b / 4) * 4 + 3.5, b, std::max(b, end - span - .05));
+                duration = std::min(double(span), end - finaleAt);
+            }
+        }
         static constexpr float open = .75f, tolerance = 5.f;
         bool consumed(double now) const { return std::floor(at / 4) == std::floor(now / 4); }
         // Project the posed hand onto the same mm scale as the head rail.
@@ -245,6 +283,10 @@ struct Game {
             return {};
         int bar = int(b / 4) - 1;
         int start = (bar + 1) * 4;
+        // Reserve the bar after a successful trio for the gift. In an
+        // import this may otherwise start a spin or a fourth invitation.
+        if (palm.streak == PalmTap::goal && start == int(palm.at / 4) * 4 + 4)
+            return {};
         bool fullBar = true;
         if (localBpm > 0)
             for (int i = 0; i <= 4; ++i)
@@ -252,8 +294,19 @@ struct Game {
         return ChorusMove::sample(localBpm > 0 ? localStyle : id, variant, bar, float(b - start), power,
                                   fullBar);
     }
+    // The centre of each reach plateau is on a whole beat. Use the same
+    // eligibility rule for invitations, collisions and skipped-frame misses.
+    bool palmOffered(double b) const {
+        int bar = int(b / 4);
+        return soloAt(4 * bar + (bar % 4 == 0 ? 3 : 2)).reach >= PalmTap::open;
+    }
+    // Hold the arms-open pose through the last chord. Particles keep
+    // running on real song time, and imported songs resume their dance.
+    double palmPoseBeat() const {
+        return localBpm <= 0 && palm.finales ? std::min(beat, palm.finaleAt + 3.25) : beat;
+    }
     ChorusMove palmCue() const {
-        if (over() || palm.consumed(beat))
+        if (over() || palm.consumed(beat) || !palmOffered(beat))
             return {};
         // Lead the hand by a fraction of a beat, but never invite a touch
         // for a weak or fading highlight that doesn't open the palm.
@@ -270,11 +323,11 @@ struct Game {
         const auto move = soloAt(beat);
         int side = (manual ? manual : lean) < 0 ? -1 : 1;
         float x = side > 0 ? rightX : leftX;
-        if (move.reach < PalmTap::open || !move.offers(side) || !std::isfinite(x))
+        if (move.reach < PalmTap::open || !palmOffered(beat) || !move.offers(side) || !std::isfinite(x))
             return false;
         if (!manual && std::abs(lean - PalmTap::target(side, x)) > PalmTap::tolerance)
             return false;
-        palm = {palm.count + 1, side, beat};
+        palm.hit(side, beat, finishBeat);
         return true;
     }
     double tempo() const { return localBpm > 0 ? localBpm : songs[id].bpm; }
@@ -436,6 +489,16 @@ struct Game {
         // A missed tap may expire before the tail of an earlier hold. Process
         // both at their own deadlines even when a frame spans several of them.
         const double target = std::max(beat, b);
+        // Close the offer only after the fingers have withdrawn. Crossing
+        // an entire bar in one update must not silently preserve a chain.
+        if (palm.streak && palm.streak < PalmTap::goal) {
+            for (double close = std::floor((beat + .5) / 4) * 4 + 3.5;
+                 close <= target && close < musicEnd + 4; close += 4)
+                if (!palm.consumed(close) && palmOffered(close)) {
+                    palm.change(0, close);
+                    break;
+                }
+        }
         const double grace = hitWindow * tempo() / 60;
         struct Event {
             double at;

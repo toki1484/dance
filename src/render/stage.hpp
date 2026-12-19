@@ -555,14 +555,22 @@ struct Stage : DuetView {
             topText.label("PC 2D  /  " + connection + "  /  F1 XR   F9 3D", 0, y, 1.9, white);
         }
     }
+    Placement livePlacement() const {
+        Placement placed = placement;
+        // Increase apparent size as she steps in. Respect the studio
+        // settings and leave headroom for the largest model preset.
+        placed.extraHeight = steps * (placed.size == 1 ? 1.f : 2.65f) * (placed.depth == 0 ? .56f : 1.f);
+        return placed;
+    }
     void positionSinger(bool landscape) {
         wide = landscape;
         lift = 0;
         if (mode == Menu && !wide && !studio)
             lift = 2.8f + std::max(0.f, placement.slide()) * .46631f;
         if (mode == Playing)
-            lift = (wide ? 11.65f : 10.7f) - (placement.size == 1 ? 5.75f : 0.f);
-        travel(placement);
+            lift = (wide ? 11.65f : 10.7f) - (placement.size == 1 ? 5.75f : 0.f) -
+                   .65f * livePlacement().extraHeight;
+        travel(livePlacement());
     }
     void make(Avatar& dancer, float time) {
         beat = studio ? .7f : mode == Playing ? float(game.beat) : float(time * tempo() / 60);
@@ -573,11 +581,12 @@ struct Stage : DuetView {
         }
         pulse = .5f + .5f * cosf(beat * circleRad);
         rehearse(game, mode == Playing);
+        float priorHeart = response.heartAge;
         response =
             studio ? Reaction{} : duet.sample(game, time, lean, mode == Playing, paused, mode == Result);
         showReaction(response, mode != Menu && prism(medals()));
         if (!diagnostic && !help && !albumOpen) {
-            dancer.pose(beat, studio ? 0 : style(), placement, energy, jump, response);
+            dancer.pose(beat, studio ? 0 : style(), livePlacement(), energy, jump, response);
             microphone.vertices.clear();
             if (dancer.micSize > 0)
                 drawMicrophone(microphone, dancer.hands[1], dancer.micTip, dancer.micSize * .79f,
@@ -586,6 +595,12 @@ struct Stage : DuetView {
             measure(dancer);
             // Judge once, after skinning, on the MN1's panel. The desktop
             // mirror and the two eyes can redraw without consuming a touch.
+            // Follow both skinned hands until release. Once the heart is
+            // airborne its trajectory no longer follows the spreading arms.
+            if (response.heartAge >= 0 && (response.heartAge <= Game::PalmTap::release || priorHeart < 0)) {
+                positionSinger(false);
+                heartOrigin = (palms[0] + palms[1]) * .5f + singerShift + vec3(0, -.8f, .8f);
+            }
             if (mode == Playing && !paused && !studio && solo.reach >= Game::PalmTap::open) {
                 positionSinger(false);
                 if (game.meetPalm(lean, tracked, manualLean, palms[0].x + singerShift.x,
@@ -630,7 +645,7 @@ struct Stage : DuetView {
             return;
         }
         positionSinger(landscape);
-        podium(dancer, placement, mode == Playing, floorShift, singerShift);
+        podium(dancer, livePlacement(), mode == Playing, floorShift, singerShift);
         if (mode == Playing) {
             float since = beat - game.fever;
             if (since < 3.f)
@@ -650,9 +665,26 @@ struct Stage : DuetView {
             resultCard();
         else {
             highway(game);
-            lightShow(placement);
-            routeShow(game);
-            volleys(game);
+            if (spotlight > 0)
+                back.box({0, 0, 0}, half() * 2, 140, rgba(0x210c34, .49f * spotlight));
+            if (spotlight < 1) {
+                // Fade the concert lighting behind the hands, keeping
+                // the highway and all scored cues at full brightness.
+                const auto firstLight = lights.vertices.size(), firstGlow = glow.vertices.size(),
+                           firstEffect = front.vertices.size();
+                lightShow(livePlacement());
+                routeShow(game);
+                volleys(game);
+                if (spotlight > 0) {
+                    auto dim = [&](Batch& batch, size_t first) {
+                        for (size_t i = first; i < batch.vertices.size(); ++i)
+                            batch.vertices[i].color.a *= 1 - spotlight;
+                    };
+                    dim(lights, firstLight);
+                    dim(glow, firstGlow);
+                    dim(front, firstEffect);
+                }
+            }
             palmShow();
             playStats();
             if (paused) {

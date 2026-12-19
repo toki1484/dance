@@ -5,6 +5,7 @@
 // separate airborne offset while the moving platform keeps its contact plane.
 struct Show : Highway {
     float energy = 0, jump = 0, chorus = 0;
+    float steps = 0, spotlight = 0;
     ChorusMove solo;
     vec3 floorShift{}, singerShift{};
     std::array<vec3, 2> palms{};
@@ -22,9 +23,12 @@ struct Show : Highway {
         energy = playing ? game.live.power(beat) : 0.f;
         chorus = playing ? game.chorusAt(beat) : 0.f;
         solo = playing ? game.soloAt(beat) : ChorusMove{};
+        steps = playing ? game.palm.steps(game.palmPoseBeat()) : 0;
+        float age = playing ? game.palm.age(game.palmPoseBeat()) : -1;
+        spotlight = smoothstep(0.f, .67f, age) * (1 - smoothstep(3.47f, 4.25f, age));
         float t = std::remainder(beat - .5f, 8.f) / .73f;
         float regular = smoothstep(.32f, 1.f, energy) * std::max(0.f, 1.f - t * t);
-        jump = regular * (1 - chorus) + (.77f + .23f * energy) * solo.jump;
+        jump = (regular * (1 - chorus) + (.77f + .23f * energy) * solo.jump) * (1 - spotlight);
     }
     void measure(const Avatar& dancer) {
         bounds = {};
@@ -78,9 +82,16 @@ struct Show : Highway {
         float stageZ = mix(-11.f + 4.f * wave, -9.f, solo.turn);
         stageZ = mix(stageZ, -12.f, std::max(solo.approach, solo.pose));
         forward = mix(forward, scale * (.79f + .21f * energy) * (stageZ + advance), chorus);
+        // The whole platform moves, including the contact shadows. Keep
+        // the performer centred while her hands form the final heart.
+        forward = mix(forward + scale * steps * 5.3f, scale * 14.f, spotlight);
+        across *= (1 - spotlight) * (1 - .12f * steps);
         across *= 1 - std::max({solo.turn, solo.approach, .82f * solo.pose, .9f * solo.jump});
         float room = std::min(placement.frontLimit() - bounds.front - .35f,
                               bounds.clearance + .46631f * (lift - 5.f * drive) - .35f);
+        // Reaches can already graze the front plane. Reserve some travel
+        // on early offers so the next hand really comes closer in stereo.
+        room -= scale * 2.f * std::max(0.f, 2.f - steps) * solo.approach;
         float z = std::min(forward, room);
         float margin = std::max(z * .26f, -z * .08f);
         float x = across * drive * (wide ? 46.f + 10.f * chorus : 12.4f + 2.4f * chorus);

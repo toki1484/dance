@@ -148,7 +148,7 @@ struct SoloPose {
         bool offer = lead || both;
         vec3 palm = offer ? vec3(both ? .124f : .13f, .119f, .244f) : vec3(.221f, -.074f, -.012f);
         if (offer)
-            palm.x += s * .047f * gaze;
+            palm.x += s * (both ? .012f : .047f) * gaze;
         vec3 open = offer ? vec3(.24f, .966f, .263f) : vec3(.92f, -.53f, .1f);
         h.wrist = h.wrist * pose + spin * turn + palm * reach;
         h.fingers = h.fingers * pose + vec3(-.63f, .66f, .21f) * turn + open * reach;

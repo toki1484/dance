@@ -46,6 +46,15 @@ class Phrase {
         });
     }
 
+    void glide(float from, float to, float duration, float volume) {
+        layer(0, duration, volume, 0, [=](float t) {
+            // Integrate the linear frequency ramp to land on the final chime.
+            float u = t / duration;
+            float phase = tau * t * (from + .5f * (to - from) * u);
+            return std::sin(phase) * std::sin(.5f * tau * u);
+        });
+    }
+
     void punch(float at, float hz, float duration, float volume, float pan) {
         layer(at, duration, volume, pan, [=](float t) {
             float x = tau * hz * t + 11.f * (1 - std::exp(-126 * t));
@@ -80,11 +89,14 @@ class Phrase {
         });
     }
 
-    Cue finish() const {
+    Cue finish(float softCeiling = 0) const {
         Cue pcm;
         pcm.reserve(samples.size());
-        for (float s : samples)
+        for (float s : samples) {
+            if (softCeiling > 0)
+                s = softCeiling * std::tanh(s / softCeiling);
             pcm.push_back(int16_t(std::clamp(s, -.42f, .42f) * 32767));
+        }
         return pcm;
     }
 };
@@ -173,6 +185,23 @@ inline Cue highFive(int route) {
         p.bell(.118f, 2093, .247f, .125f, 0, .22f);
     return p.finish();
 }
+
+inline Cue heart() {
+    Phrase p;
+    // Open fifths over C fit Peach Radio's F major without imposing a
+    // major or minor third on other tracks. Sweep left to right and resolve
+    // in the centre with two quieter, alternating octave reflections.
+    constexpr float notes[] = {523.25f, 784, 1046.5f, 1174.66f, 1568};
+    constexpr float step = .051f;
+    for (int i = 0; i < 5; ++i)
+        p.bell(i * step, notes[i], .215f, .135f, (i - 2) * .22f, .41f);
+    p.glide(notes[0], 2093, 5 * step, .051f);
+    p.bell(5 * step, 2093, .395f, .155f, 0, .36f);
+    p.bell(.329f, 3136, .204f, .061f, -.56f, .16f);
+    p.bell(.401f, 4186, .222f, .048f, .56f, .10f);
+    // Keep the overlapping bells within the built-in music's headroom.
+    return p.finish(.125f);
+}
 } // namespace detail
 
 class Bank {
@@ -181,6 +210,7 @@ class Bank {
         Cue combo, choose, link, highFive;
     };
     std::array<Timbre, 3> sounds;
+    Cue heartSound = detail::heart();
     const Timbre& get(int route) const noexcept { return sounds[std::clamp(route, -1, 1) + 1]; }
 
   public:
@@ -210,6 +240,7 @@ class Bank {
     }
     const Cue& choose(int route) const noexcept { return get(route).choose; }
     const Cue& highFive(int route) const noexcept { return get(route).highFive; }
+    const Cue& heart() const noexcept { return heartSound; }
     const Cue& link(int route) const noexcept { return get(route).link; }
 };
 } // namespace orbitfx

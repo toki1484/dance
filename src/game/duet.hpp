@@ -34,6 +34,10 @@ class Duet {
         }
         const double sinceTap = g.beat - g.palm.at;
         r.palmJoy = ramp(sinceTap / .15) * (1 - ramp((sinceTap - 1.4) / 1.1));
+        r.heartAge = g.palm.age(g.palmPoseBeat());
+        if (r.heartAge >= 0)
+            r.palmJoy =
+                std::max(r.palmJoy, ramp((r.heartAge - .96) / .68) * (1 - ramp((r.heartAge - 3.34) / .91)));
         r.chorus = g.chorusAt(g.beat);
         r.variant = g.variant;
         r.solo = g.soloAt(g.beat);

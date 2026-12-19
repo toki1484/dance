@@ -14,7 +14,7 @@ struct DuetView : Volley {
     bool albumOpen = false, tracked = false;
     float lean = 0;
     int manualLean = 0;
-    vec3 tapOrigin{};
+    vec3 tapOrigin{}, heartOrigin{};
     static std::string digits(int n, int count = 2) {
         auto str = std::to_string(n);
         return std::string(std::max(0, count - int(str.size())), '0') + str;
@@ -131,6 +131,8 @@ struct DuetView : Volley {
         const auto& tap = game.palm;
         if (tap.count)
             palmHearts(*this, tapOrigin, float(game.beat - tap.at), tap.side, maxDepth, face);
+        if (fx.heartAge >= 0)
+            heartFinale(*this, heartOrigin, tap.age(game.beat), maxDepth, face);
         // A ring follows each offered hand in 3D. Leave the palm visible
         // inside the ring and the note highway clear below it.
         if (solo.reach < .35f || !game.palmCue().reach)
@@ -164,13 +166,14 @@ struct DuetView : Volley {
         bool hit = g.beat - g.headAt < 1.12 && (!home || remaining > .65);
         bool fail = hit && g.headGrade == 3;
         bool cue = !hit && (home || g.gate < g.musicEnd) && remaining <= 4;
+        bool gift = fx.heartAge >= 0 && !hit && !cue;
         auto offer = g.palmCue();
         bool highFive = offer.reach > 0 && g.beat - g.headAt > .65 && (!cue || remaining > .9);
         bool success = g.beat - g.palm.at < 1.2 && !hit && (!cue || remaining > .9);
         int side = lean >= Game::sideMM ? 1 : lean <= -Game::sideMM ? -1 : 0;
         int route = cue && !home ? side : g.route;
         Color accent = fail ? pink : route < 0 ? love : route > 0 ? electric : lilac;
-        if (highFive || success)
+        if (highFive || success || gift)
             accent = love;
         auto point = [&](float x, float dy = 0) { return vec3(x * scale, y + dy * scale, 0); };
         bool link = g.beat - g.linkAt < 2;
@@ -179,52 +182,64 @@ struct DuetView : Volley {
               : hit || success  ? gold
               : cue || highFive ? accent
                                 : 0x7463cf);
-        front.pill(point(0), 42 * scale, .77f * scale, rgba(0x726da0));
-        for (int i : {-1, 0, 1}) {
-            if (highFive) {
-                if (i && offer.offers(i)) {
-                    float x = (palms[i > 0 ? 0 : 1] + singerShift).x;
-                    float goal = solo.reach < .35f ? i * 17.f : Game::PalmTap::target(i, x);
-                    auto heart = point(goal);
-                    front.pill(heart, 2 * Game::PalmTap::tolerance * scale, 6.5f * scale, rgba(love, .41f),
-                               2.3f * scale);
-                    front.heart(heart, 2.6f * scale, love);
-                    glow.halo(heart, 9 * scale, 7 * scale, love, .39f);
-                }
-                continue;
+        if (gift) {
+            for (int i : {-1, 0, 1}) {
+                auto p = point(i * 10);
+                front.heart(p, (3.1f + .45f * pulse) * scale, love);
+                glow.halo(p, 9 * scale, 6 * scale, love, .46f);
             }
-            auto mark = point(i * 18);
-            bool goal = cue && (home ? i == 0 : i != 0);
-            bool inside = i == 0 ? std::abs(lean) <= Game::homeMM : i == side;
-            Color c = i < 0 ? love : i > 0 ? electric : gold;
-            if (goal) {
-                float span = i ? 5.88f : 11.76f;
-                front.pill(mark, span * scale, 6.45f * scale, rgba(c, inside ? .56f : .23f), 1.5f * scale);
-                // Two runners converge on the target on the exact beat.
-                float distance = float(std::clamp(remaining, 0., 4.));
-                front.ring(mark, (3.1f + .33f * distance) * scale, .39f * scale, rgba(c));
-                for (int sign : {-1, 1}) {
-                    if (i && i == sign)
-                        continue;
-                    auto runner = mark + X * (sign * distance * 4.5f * scale);
-                    front.ring(runner, 1.22f * scale, 1.22f * scale, rgba(c));
-                    front.ring(runner, .64f * scale, .64f * scale, rgba(white));
+        } else {
+            front.pill(point(0), 42 * scale, .77f * scale, rgba(0x726da0));
+            for (int i : {-1, 0, 1}) {
+                if (highFive) {
+                    if (i && offer.offers(i)) {
+                        float x = (palms[i > 0 ? 0 : 1] + singerShift).x;
+                        float goal = solo.reach < .35f ? i * 17.f : Game::PalmTap::target(i, x);
+                        auto heart = point(goal);
+                        front.pill(heart, 2 * Game::PalmTap::tolerance * scale, 6.5f * scale,
+                                   rgba(love, .41f), 2.3f * scale);
+                        front.heart(heart, 2.6f * scale, love);
+                        glow.halo(heart, 9 * scale, 7 * scale, love, .39f);
+                    }
+                    continue;
                 }
-                glow.halo(mark, 11 * scale, 7 * scale, c, inside ? .55f : .23f);
-            } else
-                front.ring(mark, 1.1f * scale, .44f * scale, rgba(c));
-        }
-        auto cursor = point(std::clamp(lean, -21.f, 21.f));
-        front.ring(cursor, 2.72f * scale, 2.72f * scale, rgba(white));
-        front.pill(cursor, 4.65f * scale, 3.65f * scale, rgba(0x15143a));
-        for (int i : {-1, 1}) {
-            front.pill(cursor + X * (.92f * i * scale), .66f * scale, 1.55f * scale, rgba(accent));
-            front.pill(cursor + X * (2.74f * i * scale), 1.05f * scale, 2.37f * scale, rgba(accent));
+                auto mark = point(i * 18);
+                bool goal = cue && (home ? i == 0 : i != 0);
+                bool inside = i == 0 ? std::abs(lean) <= Game::homeMM : i == side;
+                Color c = i < 0 ? love : i > 0 ? electric : gold;
+                if (goal) {
+                    float span = i ? 5.88f : 11.76f;
+                    front.pill(mark, span * scale, 6.45f * scale, rgba(c, inside ? .56f : .23f),
+                               1.5f * scale);
+                    // Two runners converge on the target on the exact beat.
+                    float distance = float(std::clamp(remaining, 0., 4.));
+                    front.ring(mark, (3.1f + .33f * distance) * scale, .39f * scale, rgba(c));
+                    for (int sign : {-1, 1}) {
+                        if (i && i == sign)
+                            continue;
+                        auto runner = mark + X * (sign * distance * 4.5f * scale);
+                        front.ring(runner, 1.22f * scale, 1.22f * scale, rgba(c));
+                        front.ring(runner, .64f * scale, .64f * scale, rgba(white));
+                    }
+                    glow.halo(mark, 11 * scale, 7 * scale, c, inside ? .55f : .23f);
+                } else
+                    front.ring(mark, 1.1f * scale, .44f * scale, rgba(c));
+            }
+            auto cursor = point(std::clamp(lean, -21.f, 21.f));
+            front.ring(cursor, 2.72f * scale, 2.72f * scale, rgba(white));
+            front.pill(cursor, 4.65f * scale, 3.65f * scale, rgba(0x15143a));
+            for (int i : {-1, 1}) {
+                front.pill(cursor + X * (.92f * i * scale), .66f * scale, 1.55f * scale, rgba(accent));
+                front.pill(cursor + X * (2.74f * i * scale), 1.05f * scale, 2.37f * scale, rgba(accent));
+            }
         }
         auto tag = [&](int i, const std::string& label, Color c) {
             text.label(label, i * 33 * scale, y, 2.96f * scale, c, 0, .07f);
         };
-        if (highFive) {
+        if (gift) {
+            tag(-1, "HEART", love);
+            tag(1, "3 / 3", gold);
+        } else if (highFive) {
             tag(-1, "HIGH", love);
             tag(1, "FIVE", love);
         } else if (cue && !home) {
@@ -258,7 +273,9 @@ struct DuetView : Volley {
             if (offer.offers(1))
                 hint += std::string("   >   ") + right;
         } else if (success)
-            hint = "HIGH FIVE!   x " + std::to_string(g.palm.count);
+            hint = "HIGH FIVE!    " + std::to_string(g.palm.streak) + " / 3";
+        else if (gift)
+            hint = fx.heartAge < Game::PalmTap::release ? "HEART FINALE" : "FOR YOU!";
         else if (hit) {
             const char* grades[] = {"PERFECT", "GREAT", "GOOD"};
             if (fail)
@@ -278,7 +295,9 @@ struct DuetView : Volley {
             hint = std::string(g.route < 0 ? "STREAK  " : "PERFECT  ") + std::to_string(g.progress) + " / " +
                    std::to_string(g.goal());
         else if (g.chorusAt(g.beat) > .5f)
-            hint = "CHORUS";
+            hint = g.palm.streak > 0 && g.palm.streak < Game::PalmTap::goal
+                       ? "HIGH FIVE    " + std::to_string(g.palm.streak) + " / 3"
+                       : "CHORUS";
         else if (g.route)
             hint = prismActive ? "PRISM LIVE" : "LINK  x " + std::to_string(g.links);
         else if (g.gate < g.musicEnd)

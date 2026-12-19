@@ -35,11 +35,13 @@ int main() {
     assert(g.meetPalm(0, false, 25, 11, -11) && g.palm.count == 2 && g.palm.side == 1);
 
     for (int id = 0; id < int(std::size(songs)); ++id) {
-        g.start(id);
-        assert(!g.palm.count);
+        g.start(id, 0);
+        // Deliberately miss the notes and the scored head cues. Neither
+        // interrupts a high-five streak, even on EASY with no life left.
+        assert(!g.palm.count && !g.palm.streak && !g.palm.finales);
         int offers = 0;
         for (int bar = 68; bar < 100; bar += 4) {
-            g.beat = bar + (bar % 16 == 0 ? 2.8 : 2.);
+            g.advance(bar + (bar % 16 == 0 ? 2.8 : 2.));
             auto move = g.soloAt(g.beat);
             if (move.reach < Game::PalmTap::open)
                 continue;
@@ -47,10 +49,45 @@ int main() {
             int side = move.twoHands() ? -1 : int(move.hand);
             assert(g.meetPalm(17.f * side, true, 0, 11, -11));
             assert(!g.meetPalm(-17.f * side, true, 0, 11, -11));
-            assert(g.palm.count == offers && g.palm.side == side);
+            assert(g.palm.count == offers && g.palm.side == side && g.palm.streak == offers);
+            assert(g.palm.steps(g.beat) == offers - 1);
+            assert(g.palm.steps(g.beat + 1.25) == offers);
+            assert(g.palm.finales == int(offers == 3));
         }
-        assert(offers > 0);
+        assert(offers == 3 && g.palm.finaleAt == 99.5 && g.hp == 0 && !g.score);
+        assert(g.palm.age(99.49) < 0 && g.palm.age(99.5) == 0);
+        g.advance(101.65);
+        auto gift = duet.sample(g, 1, 0, true, false, false);
+        assert(gift.heartAge == Game::PalmTap::release && gift.palmJoy == 1);
+        assert(duet.sample(g, 1000, -15, true, true, false).heartAge == gift.heartAge);
+        assert(g.palm.age(103.75) < 0 && g.palm.steps(103.75) == 0);
+        g.advance(103.99);
+        assert(duet.sample(g, 1001, 0, true, false, false).heartAge == 3.25f);
+        assert(duet.sample(g, 1001, 0, false, false, true).heartAge < 0);
     }
+
+    // A long frame may span an entire missed offer. Count successes
+    // separately from the consecutive chain. A missed reach has no cost.
+    g.start(2);
+    g.notes.clear();
+    g.gate = 108;
+    g.advance(78);
+    assert(g.meetPalm(0, false, 25, 11, -11));
+    g.advance(91.49);
+    assert(g.palm.streak == 1 && g.palm.steps(g.beat) == 1);
+    g.advance(91.5);
+    assert(!g.palm.streak && g.palm.steps(g.beat) == 1);
+    g.advance(99);
+    assert(!g.palm.steps(g.beat) && g.meetPalm(0, false, -25, 11, -11));
+    g.advance(102);
+    assert(g.palm.count == 2 && g.palm.streak == 1 && !g.palm.finales && g.palm.age(g.beat) < 0);
+    assert(!g.score && !g.live.total && g.hp == 100);
+    g.start(2, 0);
+    g.advance(78);
+    assert(g.meetPalm(-17, true, 0, 11, -11));
+    g.advance(98.9);
+    assert(!g.palm.streak && g.meetPalm(-17, true, 0, 11, -11));
+    assert(g.palm.streak == 1 && !g.palm.finales);
 
     // Both hands are live between CHOOSE and CENTER. Holding through the
     // reach doesn't consume the later release or modify any score.
@@ -83,4 +120,20 @@ int main() {
     assert(!g.palmCue().reach && !g.meetPalm(-17, true, 0, 11, -11));
     g.difficulty = 0;
     assert(g.palmCue().reach && g.meetPalm(-17, true, 0, 11, -11));
+
+    // A short imported outro still contains the release, without
+    // extending the song. No ordinary invitation during the special.
+    g.musicEnd = 100;
+    g.finishBeat = 102;
+    for (double b : {94., 99.}) {
+        g.advance(b);
+        assert(g.meetPalm(17, true, 0, 11, -11));
+    }
+    assert(g.palm.finales == 1 && g.palm.age(101) > Game::PalmTap::release && g.palm.age(102) < 0);
+    g.musicEnd = 170;
+    g.finishBeat = 172;
+    g.highlights.resize(175, 1);
+    assert(!g.soloAt(101).jump && !g.palmCue().reach);
+    g.advance(106);
+    assert(g.meetPalm(-17, true, 0, 11, -11) && g.palm.streak == 1 && g.palm.count == 4);
 }

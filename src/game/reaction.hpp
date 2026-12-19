@@ -9,6 +9,7 @@ struct Reaction {
     float routeMix = 1.f;
     float chorus = 0;
     float palmJoy = 0;
+    float heartAge = -1; // Beats since the two-handed heart pose began.
     int variant = 0;
     ChorusMove solo;
     // Age in beats, indexed by the avatar's left and right hands.

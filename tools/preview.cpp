@@ -495,6 +495,71 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
 }
 // Render the same timestamp through both viewport layouts. All controls
 // and charts belong to the game. Only this test harness simulates presses.
+// Play one continuous Peach Radio chart through the last chord. Both
+// presentation tests and release stills use this same sequence of inputs.
+void heartChain(Stage& st, Avatar& singer, bool save) {
+    auto& g = st.game;
+    g.start(2, 2);
+    st.mode = Playing;
+    st.paused = false;
+    st.tracked = true;
+    st.controls = Controls::Keyboard;
+    auto lean = [](double b) {
+        if (b == 90)
+            return -17.f;
+        if (b >= 98.5 && b < 99.5)
+            return 17.f;
+        if (b >= 100 || std::fmod(b, 16.) < 12)
+            return 0.f;
+        return b >= 92 ? -19.f : 19.f;
+    };
+    int next = 0, frame = 62;
+    double tick = 0;
+    float previous = 0;
+    vec3 released{};
+    for (double b : {78., 79., 90., 91., 99., 99.49, 100.65, 101.65, 102.75, 103.2, 103.94}) {
+        while (tick <= b) {
+            g.tick(tick, lean(tick));
+            while (next < int(g.notes.size()) && g.notes[next].beat == tick)
+                g.press(g.notes[next++].lane);
+            tick += .5;
+        }
+        st.lean = lean(b);
+        g.tick(b, st.lean);
+        st.make(singer, float(g.seconds(b)));
+        if (b == 78 || b == 90 || b == 99) {
+            int taps = b == 78 ? 1 : b == 90 ? 2 : 3;
+            check(g.palm.count == taps && g.palm.streak == taps, "Missed heart chain");
+            // Both hands are offered on Peach Radio. Switching sides must
+            // still bring the next palm closer than either previous palm.
+            float right = st.palms[0].z + st.singerShift.z;
+            float left = st.palms[1].z + st.singerShift.z;
+            check(std::min(right, left) > previous + .6f, "Reach did not advance in depth");
+            check(st.tapOrigin.z == (st.lean > 0 ? right : left), "Wrong high-five origin");
+            std::cerr << "Reach " << taps << " depth " << st.tapOrigin.z << " mm\n";
+            previous = std::max(right, left);
+        }
+        if (b == 101.65) {
+            released = st.heartOrigin;
+            check(st.fx.heartAge == Game::PalmTap::release && st.fx.palmJoy == 1 && singer.micSize == 0,
+                  "Missing two-handed release");
+            check(distance(released, (st.palms[0] + st.palms[1]) * .5f + st.singerShift) < 1.2f,
+                  "Detached heart");
+        }
+        if (b > 101.65)
+            check(st.heartOrigin == released && st.fx.palmJoy == 1, "Heart followed the opened arms");
+        if (save) {
+            glViewport(0, 0, width, height);
+            st.render(singer, projection(0, 0, 400));
+            auto pic = pixels(width, height);
+            std::ofstream out("vr" + std::to_string(frame++) + ".ppm", std::ios::binary);
+            out << "P6\n" << width << " " << height << "\n255\n";
+            out.write((char*)pic.data(), pic.size());
+        }
+    }
+    check(g.palm.finales == 1 && g.headCounts[0] == 12 && g.combo == int(g.notes.size()) + 12,
+          "Chain disturbed a scored cue");
+}
 void samples(Stage& st, Avatar& a, bool save) {
     // Frames 38–47 capture the ten signature poses in song order.
     const float t[] = {0,      2.25f,  4.1f,   8.16f,  9.32f,  14.12f, 17.2f, 0,     104,   16.5f, 18.5f,
@@ -772,6 +837,27 @@ void liveTest(Stage& st, Avatar& dancer) {
     float right = changedX(hearts, plain, 1, {-17, 23}, {17, 22});
     std::cerr << "Palm hearts L-R " << left - right << " mm\n";
     check(left - right > 2.1f, "Hearts did not fly out in front of the panel");
+    Game baseline = g;
+    heartChain(st, dancer, false);
+    // The gift's jewel and streamers should project in front of the
+    // glass. Remove only that batch from the same pose for comparison.
+    g.beat = 102.75;
+    st.make(dancer, 12);
+    auto gift = renderPair(target, array, st, dancer, eyes);
+    st.paused = true;
+    st.make(dancer, 14);
+    auto pausedGift = renderPair(target, array, st, dancer, eyes);
+    st.make(dancer, 24);
+    check(pausedGift == renderPair(target, array, st, dancer, eyes), "Paused finale moved");
+    st.paused = false;
+    g.palm.duration = 0;
+    st.layout(dancer, false);
+    auto bare = renderPair(target, array, st, dancer, eyes);
+    auto center = [&](int eye) { return changedX(gift, bare, eye, {0, 21}, {33, 21}); };
+    float depth = center(0) - center(1);
+    std::cerr << "Final heart L-R " << depth << " mm\n";
+    check(depth > 2.f, "Final heart lacked stereo separation");
+    g = std::move(baseline);
     glDeleteTextures(1, &array);
 
     for (int size : {0, 1, 2}) {
@@ -820,9 +906,10 @@ int main(int argc, char** argv) {
         a.load("assets/Melo.vrm");
     if (live)
         liveTest(st, a);
-    else if (shots)
+    else if (shots) {
         samples(st, a, save);
-    else if (argc >= 3)
+        heartChain(st, a, save);
+    } else if (argc >= 3)
         demo(st, a, argv[1], std::clamp(std::atoi(argv[2]), 0, 9), wide, argc == 4);
     else
         stereoTest(st, a);

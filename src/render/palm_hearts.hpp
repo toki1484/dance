@@ -93,3 +93,141 @@ inline void palmHearts(Concert& c, vec3 origin, float age, int side, float maxDe
         }
     }
 }
+
+// The caller follows the two palms up to release, then holds that position.
+// The entire finale is sampled from song time so both eyes see the same pose.
+inline void heartFinale(Concert& c, vec3 origin, float age, float maxDepth, vec2 face) {
+    if (age < .45f || age >= 4.25f)
+        return;
+    const float trace = smoothstep(.45f, 1.25f, age);
+    const float flight = smoothstep(2.15f, 3.25f, age);
+    const float burst = clamp(age - 3.25f, 0.f, 1.f);
+    const float solid = 1 - smoothstep(0.f, .32f, burst);
+    auto room = [&](vec3 p) {
+        auto space = c.room(p);
+        return std::min({space.x, space.y, p.y, 45.f - p.y, distance(face, vec2(p)) - 5.f}) - .3f;
+    };
+    auto glint = [&](vec3 p, float r, Color hue, float alpha) {
+        r = std::min(r, room(p));
+        if (r <= 0)
+            return;
+        Concert::sparkle(c.front, p, r, hue, alpha);
+        c.halo(c.glow, p, r, r, hue, .82f * alpha);
+    };
+    // Trace at the fingers, then draw the rim in to meet the jewel. Keeping
+    // both surfaces together avoids a doubled edge in off-axis views.
+    float size = clamp(.5f * (face.y - 6.f), 7.f, 14.f);
+    float hold = 2.2f + .13f * sinf(age * circleRad * 2.f) + 1.65f * smoothstep(1.65f, 2.15f, age);
+    float r = mix(hold, size, flight);
+    vec3 p = mix(origin, vec3(0, r + 2.f, 0), flight);
+    p.z = mix(clamp(origin.z - 4.f, 4.f, maxDepth - 12.f), maxDepth - .56f * r, flight);
+    float edge = c.room({0, 0, maxDepth}).x - 1.15f * r;
+    p.x = clamp(p.x, -edge, edge);
+    p.y = clamp(p.y, r + 1.f, std::max(r + 1.f, face.y - 5.f - .92f * r));
+    float wave = sinf(circleRad * flight);
+    float yaw = .24f * wave, roll = -.14f * wave;
+    mat3 basis(rot(roll, Z) * rot(yaw, Y));
+    float rimZ = mix(std::min(origin.z, maxDepth - .5f), p.z, smoothstep(.91f, 1.25f, age));
+
+    // Twin twisting satin tails bow out behind the two lobes.
+    if (flight > 0 && solid > 0) {
+        for (int side : {-1, 1})
+            for (int strand : {-1, 1}) {
+                vec3 left{}, right{};
+                vec4 shade{};
+                for (int i = 0; i <= 30; ++i) {
+                    float t = i / 30.f;
+                    float a = circleRad * (t - .57f * flight);
+                    float fold = strand * cosf(a);
+                    float x = .45f * r + (5.f + 10.f * flight) * sinf(3.f * t) + fold * 2.5f;
+                    vec3 q = p + vec3(side * x, mix(-.55f * r, 20.f, t), -13.f * t + 2.5f * strand * sinf(a));
+                    q.z = std::max(.1f, q.z);
+                    float space = room(q);
+                    if (space <= 0) {
+                        shade.a = 0;
+                        continue;
+                    }
+                    float w = std::min(.86f * space, (1 - t) * (.32f + 1.1f * std::abs(fold)));
+                    vec3 span = vec3(side, -.5f * cosf(3.f * t), 0) * w;
+                    auto col =
+                        mix(rgba(strand > 0 ? 0xff277c : 0xff973f), rgba(0xffecf7), .42f + .42f * fold);
+                    col.a = flight * solid * (1 - t * t);
+                    if (shade.a > 0) {
+                        c.front.fade(left, right, q - span, q + span, shade, col);
+                        c.glow.line(left, q + span, .19f, rgba(white, col.a * w * .5f));
+                    }
+                    left = q + span;
+                    right = q - span;
+                    shade = col;
+                    if (i % 6 == 3)
+                        glint(q, 1.f + .35f * fold, white, col.a);
+                }
+            }
+    }
+
+    if (solid > 0) {
+        float fill = smoothstep(.91f, 1.27f, age);
+        if (fill > 0)
+            candyHeart(c.front, p, r * (.2f + .8f * fill), roll, yaw, 0xff0959, fill * solid);
+        float h = std::min({p.y - .5f, 45.f - p.y, r * 1.6f});
+        c.halo(c.glow, p, 1.6f * r, h, 0xff4196, solid * (.29f + .33f * flight));
+        for (int side : {-1, 1}) {
+            auto at = [&](float t) {
+                return vec3(p.x, p.y, rimZ) +
+                       basis * (Concert::heartEdge(t * side * circleRad * .5f) * (1.1f * r));
+            };
+            vec3 prev = at(0);
+            for (int i = 1; i <= 32; ++i) {
+                float t = std::min(trace, i / 32.f);
+                vec3 q = at(t);
+                float w = std::min({room(prev), room(q), .22f + .3f * flight});
+                if (w > 0) {
+                    c.front.line(prev, q, 2 * w, rgba(0xff4596, solid));
+                    c.glow.line(prev, q, w, rgba(white, solid));
+                }
+                if (i % 7 == 4)
+                    glint(q, (.71f + .91f * flight) * (1 + .46f * sinf(age * 11.f + i)), gold, solid);
+                prev = q;
+                if (t >= trace)
+                    break;
+            }
+            glint(prev, 1.5f, white, solid * (1 - fill));
+            // A spray of light catches the upper edge as it comes forward.
+            for (int i = 0; i < 4; ++i) {
+                float t = fract(age * 1.3f + .25f * i);
+                vec3 q = p + vec3(side * (.72f + .15f * i), .82f - .15f * i, .24f) * r +
+                         vec3(side * 2.5f, 6, -4) * t;
+                glint(q, (1.8f + .44f * (i % 2)) * sinf(t * circleRad * .5f), i % 2 ? gold : white,
+                      solid * fill);
+            }
+        }
+    }
+    if (burst <= 0)
+        return;
+    // A shower of smaller jewels and streaks shoots out from the silhouette.
+    float u = 1 - (1 - burst) * (1 - burst);
+    float alpha = smoothstep(0.f, .10f, burst) * (1 - smoothstep(.52f, 1.f, burst));
+    for (int i = 0; i < 30; ++i) {
+        float a = (i + .5f) * circleRad / 30 + .2f * u;
+        vec3 d = Concert::radial(a);
+        vec3 q = p + d * (r * .58f + u * (10.f + i % 5 * 2.1f));
+        q.y += u * 8.f;
+        q.z = mix(p.z - 9.f + i % 4 * 2.f, maxDepth - 1.8f, u);
+        // The tip of a domed heart can clear the inclined stand while its
+        // raised centre clips it. Reserve the entire dome, in both eyes.
+        float extent = room(q + Z * (i % 3 == 0 ? 1.8f : 0.f));
+        if (extent <= 0)
+            continue;
+        if (i % 3 == 0) {
+            float scale = std::min(extent * .8f, 1.9f + .74f * sinf(a * 4 + burst * 6));
+            candyHeart(c.front, q, scale, .5f * sinf(a + u * 5), .21f * cosf(a), i % 2 ? 0xff176e : 0xff639a,
+                       alpha);
+            c.halo(c.glow, q, scale, scale, pink, .67f * alpha);
+        } else {
+            auto hue = i % 2 ? gold : white;
+            vec3 tail = q - d * std::min(extent, 4.f * (1 - u));
+            c.front.line(tail, q, .28f, rgba(hue, alpha * (1 - u)));
+            glint(q, 1.75f - .25f * (i % 4), hue, alpha);
+        }
+    }
+}

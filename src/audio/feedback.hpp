@@ -126,6 +126,10 @@ class Feedback {
         if (bank)
             play(bank->highFive(route));
     }
+    void heart() noexcept {
+        if (bank)
+            play(bank->heart());
+    }
     void stop() noexcept {
         for (auto& voice : voices)
             if (voice.started) {
