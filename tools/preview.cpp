@@ -555,6 +555,15 @@ void heartChain(Stage& st, Avatar& singer, bool save) {
             std::ofstream out("vr" + std::to_string(frame++) + ".ppm", std::ios::binary);
             out << "P6\n" << width << " " << height << "\n255\n";
             out.write((char*)pic.data(), pic.size());
+            if (b == 102.75) {
+                glViewport(0, 0, 1600, 900);
+                st.layout(singer, true);
+                st.render(singer, projection(0, 0, 400, true));
+                auto wide = pixels(1600, 900);
+                std::ofstream pc("pc70.ppm", std::ios::binary);
+                pc << "P6\n1600 900\n255\n";
+                pc.write((char*)wide.data(), wide.size());
+            }
         }
     }
     check(g.palm.finales == 1 && g.headCounts[0] == 12 && g.combo == int(g.notes.size()) + 12,

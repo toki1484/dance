@@ -90,8 +90,9 @@ struct Show : Highway {
         float room = std::min(placement.frontLimit() - bounds.front - .35f,
                               bounds.clearance + .46631f * (lift - 5.f * drive) - .35f);
         // Reaches can already graze the front plane. Reserve some travel
-        // on early offers so the next hand really comes closer in stereo.
-        room -= scale * 2.f * std::max(0.f, 2.f - steps) * solo.approach;
+        // on early offers. The reserve covers differences in arm poses
+        // even when the far preset reduces the platform travel.
+        room -= 2.f * std::max(0.f, 2.f - steps) * solo.approach;
         float z = std::min(forward, room);
         float margin = std::max(z * .26f, -z * .08f);
         float x = across * drive * (wide ? 46.f + 10.f * chorus : 12.4f + 2.4f * chorus);

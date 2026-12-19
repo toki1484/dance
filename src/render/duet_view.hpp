@@ -237,8 +237,12 @@ struct DuetView : Volley {
             text.label(label, i * 33 * scale, y, 2.96f * scale, c, 0, .07f);
         };
         if (gift) {
-            tag(-1, "HEART", love);
+            bool sent = fx.heartAge >= Game::PalmTap::release;
+            tag(-1, wide ? (sent ? "FOR YOU!" : "FINALE") : "HEART", love);
             tag(1, "3 / 3", gold);
+            // In landscape the second hint row would cover the raised hand.
+            if (wide)
+                return;
         } else if (highFive) {
             tag(-1, "HIGH", love);
             tag(1, "FIVE", love);
