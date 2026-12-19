@@ -119,7 +119,7 @@ void App::finish() {
         << " grades=" << g.counts[0] << "," << g.counts[1] << "," << g.counts[2] << "," << g.counts[3]
         << " headGrades=" << g.headCounts[0] << "," << g.headCounts[1] << "," << g.headCounts[2] << ","
         << g.headCounts[3] << " palmTaps=" << g.palm.count << " palmChain=" << g.palm.streak
-        << " heartFinales=" << g.palm.finales << std::endl;
+        << " heartFinales=" << g.palm.finales << " heartCatches=" << g.palm.catches << std::endl;
 }
 
 void App::pause() {
@@ -154,7 +154,7 @@ void App::playInput() {
     const double seconds = stage.paused ? 0 : music.seconds() - stage.offset * .001;
     const DWORD now = GetTickCount();
     const bool sfx = stage.album.sound;
-    const int choices = g.bonus, returns = g.returns, links = g.links;
+    const int choices = g.bonus, returns = g.returns, links = g.links, catches = g.palm.catches;
     auto advance = [&](double age) { g.advance((seconds - age) * g.tempo() / 60); };
     for (size_t i = 0; i < host.presses.size(); ++i) {
         const auto& event = host.presses[i];
@@ -227,6 +227,8 @@ void App::playInput() {
         heldHeads = host.headButtons();
         g.headBeat(xr.head.mm, stage.tracked, direction(heldHeads));
         if (sfx && !g.over()) {
+            if (g.palm.catches != catches)
+                feedback.catchHeart();
             if (g.bonus != choices)
                 feedback.choose(g.route);
             if (g.returns != returns)

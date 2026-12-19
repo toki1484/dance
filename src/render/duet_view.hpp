@@ -132,7 +132,7 @@ struct DuetView : Volley {
         if (tap.count)
             palmHearts(*this, tapOrigin, float(game.beat - tap.at), tap.side, maxDepth, face);
         if (fx.heartAge >= 0)
-            heartFinale(*this, heartOrigin, tap.age(game.beat), maxDepth, face);
+            heartFinale(*this, heartOrigin, tap.age(game.beat), maxDepth, face, tap.catchSide, tap.caught());
         // A ring follows each offered hand in 3D. Leave the palm visible
         // inside the ring and the note highway clear below it.
         if (solo.reach < .35f || !game.palmCue().reach)
@@ -156,6 +156,38 @@ struct DuetView : Volley {
         }
     }
 
+    // The head rail is on the glass. The arriving heart moves in depth,
+    // so this marker is the reliable alignment reference in either eye.
+    void catchRail(float y, float scale, float age) {
+        const auto& tap = game.palm;
+        bool aligned = tap.aligned(lean, tracked, manualLean);
+        float aim = tap.catchSide * Game::PalmTap::catchMM;
+        auto point = [&](float x) { return vec3(x * scale, y, 0); };
+        vec3 target = point(aim);
+        Color hue = aligned ? gold : love;
+        float travel = smoothstep(Game::PalmTap::release, Game::PalmTap::catchOpen, age);
+        front.pill(point(0), 44 * scale, .75f * scale, rgba(0x726da0));
+        front.pill(point(aim * .5f), std::abs(aim) * scale, .75f * scale, rgba(hue, .75f));
+        front.ring(target, 4.15f * scale, 4.15f * scale, rgba(0x381638));
+        front.ring(target, 4.15f * scale, .48f * scale, rgba(hue));
+        front.heart(target, (2.25f + .55f * travel) * scale, hue);
+        glow.halo(target, 8 * scale, 6 * scale, hue, aligned ? .59f : .32f);
+        if (manualLean == Game::conflict)
+            return;
+        float x = manualLean                       ? std::copysign(Game::PalmTap::catchMM, float(manualLean))
+                  : tracked && std::isfinite(lean) ? std::clamp(lean, -23.f, 23.f)
+                                                   : 0.f;
+        for (int sign : {-1, 1}) {
+            auto cursor = point(x + sign * 3.2f);
+            front.pill(cursor, 1.05f * scale, 4.2f * scale, rgba(white));
+            for (int dy : {-1, 1})
+                front.pill(cursor + vec3(-sign * .54f, dy * 1.9f, 0) * scale, 2.f * scale, .83f * scale,
+                           rgba(white));
+        }
+        if (!aligned)
+            front.ring(point(x), 1.25f * scale, 1.25f * scale, rgba(white));
+    }
+
     // A fixed panel-plane rail stays readable as the viewer leans. Both
     // targets are valid; the location of the marker previews the decision.
     void headRail() {
@@ -167,6 +199,10 @@ struct DuetView : Volley {
         bool fail = hit && g.headGrade == 3;
         bool cue = !hit && (home || g.gate < g.musicEnd) && remaining <= 4;
         bool gift = fx.heartAge >= 0 && !hit && !cue;
+        float giftAge = g.palm.age(g.beat);
+        bool caught = gift && g.palm.caught();
+        bool aiming =
+            gift && g.palm.catchSide && !caught && giftAge >= 0 && giftAge <= Game::PalmTap::catchClose;
         auto offer = g.palmCue();
         bool highFive = offer.reach > 0 && g.beat - g.headAt > .65 && (!cue || remaining > .9);
         bool success = g.beat - g.palm.at < 1.2 && !hit && (!cue || remaining > .9);
@@ -182,10 +218,12 @@ struct DuetView : Volley {
               : hit || success  ? gold
               : cue || highFive ? accent
                                 : 0x7463cf);
-        if (gift) {
+        if (aiming) {
+            catchRail(y, scale, giftAge);
+        } else if (gift) {
             for (int i : {-1, 0, 1}) {
                 auto p = point(i * 10);
-                front.heart(p, (3.1f + .45f * pulse) * scale, love);
+                front.heart(p, (3.1f + .45f * pulse) * scale, caught ? gold : love);
                 glow.halo(p, 9 * scale, 6 * scale, love, .46f);
             }
         } else {
@@ -238,8 +276,23 @@ struct DuetView : Volley {
         };
         if (gift) {
             bool sent = fx.heartAge >= Game::PalmTap::release;
-            tag(-1, wide ? (sent ? "FOR YOU!" : "FINALE") : "HEART", love);
-            tag(1, "3 / 3", gold);
+            if (aiming) {
+                const bool left = g.palm.catchSide < 0;
+                tag(-1, "CATCH", love);
+                tag(1,
+                    tracked ? (left ? "LEFT" : "RIGHT")
+                    : ps5() ? (left ? "L1" : "R1")
+                    : pad() ? (left ? "LB" : "RB")
+                            : (left ? "Q" : "E"),
+                    gold);
+            } else {
+                tag(-1,
+                    caught ? "CAUGHT!"
+                    : wide ? (sent ? "FOR YOU!" : "FINALE")
+                           : "HEART",
+                    caught ? gold : love);
+                tag(1, "3 / 3", gold);
+            }
             // In landscape the second hint row would cover the raised hand.
             if (wide)
                 return;
@@ -270,7 +323,16 @@ struct DuetView : Volley {
         const char* left = tracked ? "LEFT" : ps5() ? "L1" : pad() ? "LB" : "Q";
         const char* right = tracked ? "RIGHT" : ps5() ? "R1" : pad() ? "RB" : "E";
         std::string hint;
-        if (highFive) {
+        if (caught)
+            hint = "THANK YOU!";
+        else if (aiming) {
+            if (g.palm.aligned(lean, tracked, manualLean))
+                hint = "HOLD   /   CATCH";
+            else if (g.palm.catchSide < 0)
+                hint = std::string(left) + "   <   CATCH";
+            else
+                hint = std::string("CATCH   >   ") + right;
+        } else if (highFive) {
             if (offer.offers(-1))
                 hint = std::string(left) + "   <   ";
             hint += "HIGH FIVE";
@@ -311,7 +373,8 @@ struct DuetView : Volley {
             float h = wide ? 2.85f : 2.37f;
             front.pill({0, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .9f));
             text.label(hint, 0, yy, h,
-                       highFive                           ? love
+                       caught                             ? gold
+                       : highFive                         ? love
                        : fail                             ? pink
                        : hit || success || (link && !cue) ? gold
                        : cue                              ? snow

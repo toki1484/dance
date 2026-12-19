@@ -509,6 +509,8 @@ void heartChain(Stage& st, Avatar& singer, bool save) {
             return -17.f;
         if (b >= 98.5 && b < 99.5)
             return 17.f;
+        if (b >= 102)
+            return -17.f; // Receive the gift opposite the last high five.
         if (b >= 100 || std::fmod(b, 16.) < 12)
             return 0.f;
         return b >= 92 ? -19.f : 19.f;
@@ -540,12 +542,16 @@ void heartChain(Stage& st, Avatar& singer, bool save) {
             previous = std::max(right, left);
         }
         if (b == 101.65) {
+            check(g.palm.catchSide == -1 && !g.palm.caught() && !st.fx.catchWink,
+                  "Unexpected catch before arrival");
             released = st.heartOrigin;
             check(st.fx.heartAge == Game::PalmTap::release && st.fx.palmJoy == 1 && singer.micSize == 0,
                   "Missing two-handed release");
             check(distance(released, (st.palms[0] + st.palms[1]) * .5f + st.singerShift) < 1.2f,
                   "Detached heart");
         }
+        if (b == 102.75 || b == 103.2)
+            check(g.palm.caught() && g.palm.catches == 1 && st.fx.catchWink == 1, "Missing catch or wink");
         if (b > 101.65)
             check(st.heartOrigin == released && st.fx.palmJoy == 1, "Heart followed the opened arms");
         if (save) {
@@ -566,7 +572,8 @@ void heartChain(Stage& st, Avatar& singer, bool save) {
             }
         }
     }
-    check(g.palm.finales == 1 && g.headCounts[0] == 12 && g.combo == int(g.notes.size()) + 12,
+    check(g.palm.finales == 1 && g.palm.catches == 1 && g.headCounts[0] == 12 &&
+              g.combo == int(g.notes.size()) + 12,
           "Chain disturbed a scored cue");
 }
 void samples(Stage& st, Avatar& a, bool save) {

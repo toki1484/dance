@@ -153,6 +153,28 @@ struct Game {
     struct PalmTap {
         int count = 0, side = 0, streak = 0, finales = 0;
         double at = -10, changedAt = -10, finaleAt = -10, duration = 0;
+        int catchSide = 0, catches = 0;
+        double caughtAt = -10;
+        static constexpr float catchOpen = 2.9f, catchClose = 3.44f, catchMM = 17.f;
+        bool caught() const { return caughtAt >= 0; }
+        bool aligned(float lean, bool tracked, int manual) const {
+            if (!catchSide || manual == conflict)
+                return false;
+            if (manual)
+                return (manual < 0 ? -1 : 1) == catchSide;
+            return tracked && std::isfinite(lean) && std::abs(lean - catchSide * catchMM) <= tolerance;
+        }
+        // The viewer can settle into the ring before the heart arrives.
+        // Always check the live position, never a previous tracking sample.
+        void receive(double b, float lean, bool tracked, int manual) {
+            if (!catchSide || caught())
+                return;
+            float t = age(b);
+            if (t >= catchOpen && t <= catchClose && aligned(lean, tracked, manual)) {
+                caughtAt = b;
+                ++catches;
+            }
+        }
         float previous = 0;
         static constexpr int goal = 3;
         static constexpr float span = 4.25f, release = 2.15f;
@@ -328,6 +350,13 @@ struct Game {
         if (!manual && std::abs(lean - PalmTap::target(side, x)) > PalmTap::tolerance)
             return false;
         palm.hit(side, beat, finishBeat);
+        if (palm.streak == PalmTap::goal) {
+            // Never displace a scored CHOOSE / CENTER cue in imported music.
+            // Keep the ordinary gift if there isn't time for a clear invitation.
+            bool free = !home && (gate >= musicEnd || gate > palm.finaleAt + palm.duration + 4);
+            palm.catchSide = free && palm.duration >= 2.0 ? -side : 0;
+            palm.caughtAt = -10;
+        }
         return true;
     }
     double tempo() const { return localBpm > 0 ? localBpm : songs[id].bpm; }
@@ -456,6 +485,7 @@ struct Game {
     void headBeat(float lean, bool tracked, int manual) {
         if (over() || manual == conflict)
             return;
+        palm.receive(beat, lean, tracked, manual);
         bool buttons = manual != 0 || (home && manualHome);
         if (!buttons && !tracked)
             sideReady = true;

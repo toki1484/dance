@@ -655,18 +655,26 @@ void Avatar::applyExpressions(float beat, float energy, float jump, const Reacti
 
     // A palm contact can land midway through a blink, wink or sung vowel.
     // Crossfade the whole face so those shapes cannot mask the reward.
-    const float delight = clamp(reaction.palmJoy, 0.f, 1.f);
-    if (delight > 0 && (!morphs[Happy].empty() || !morphs[OpenSmile].empty() || !morphs[Smile].empty())) {
+    const float caught = clamp(reaction.catchWink, 0.f, 1.f);
+    const float delight = std::max(clamp(reaction.palmJoy, 0.f, 1.f), caught);
+    const auto eyelid = morphs[Left].empty() ? Right : Left;
+    const float single = morphs[eyelid].empty() ? 0.f : caught;
+    if (delight > 0 &&
+        (single > 0 || !morphs[Happy].empty() || !morphs[OpenSmile].empty() || !morphs[Smile].empty())) {
         for (float& weight : weights)
             weight *= 1 - delight;
-        weights[Happy] += delight;
-        // XYNA uses separate smiling eyes and mouth. A VRM happy/joy
-        // preset already supplies the full expression.
+        // Replace the smiling eyes with a single eyelid on a catch. Adding
+        // the wink to a full happy preset would leave both eyes closed.
+        weights[Happy] += delight - single;
+        weights[eyelid] += single;
         if (!morphs[OpenSmile].empty()) {
+            // XYNA has independent eyes, brows and mouth.
             weights[OpenSmile] += delight;
             weights[Gentle] += .8f * delight;
-        } else if (morphs[Happy].empty())
-            weights[Smile] += delight;
+        } else if (!morphs[Smile].empty())
+            weights[Smile] += morphs[Happy].empty() ? delight : single;
+        else
+            weights[Ee] += .46f * single;
     }
     for (const auto& r : restPoints) {
         auto& v = parts[r.part].points[r.vertex];
@@ -782,8 +790,10 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     const float heart = cute * p.hold(2.36f, 3.47f, .44f);
     // Two hands gather at the chest, push towards the audience together,
     // then sweep apart. All marks are absolute so both eyes see the same arc.
-    const float t = reaction.heartAge;
-    const float finale = smoothstep(0.f, .82f, t) * (1 - smoothstep(3.28f, 4.25f, t));
+    // Keep the arms open through the wink, even on a last-moment catch.
+    const float caught = clamp(reaction.catchWink, 0.f, 1.f);
+    const float t = reaction.heartAge < 0 && caught > 0 ? 4.25f : reaction.heartAge;
+    const float finale = std::max(caught, smoothstep(0.f, .82f, t) * (1 - smoothstep(3.28f, 4.25f, t)));
     const float send = smoothstep(1.65f, 2.15f, t);
     const float spread = smoothstep(2.15f, 3.04f, t);
     const float unfold = smoothstep(2.15f, 2.76f, t);
@@ -875,6 +885,8 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         head =
             blend(head, rot(-.41f - .115f * send - tilt + .032f * p.pulse, X) * rot(-.21f + .41f * unfold, Z),
                   finale);
+    if (caught > 0)
+        head = blend(head, rot(-.49f - tilt, X) * rot(-.41f, Z) * rot(.08f, Y), caught);
     set("head", head);
     set("Orbit.skirt", rot(-.23f * p.turn - .19f * wind - .31f * solo.twist * solo.turn, Y) *
                            rot(.14f * roll - .09f * cover, Z) * rot(-.255f * cover - .14f * air, X));
@@ -890,6 +902,8 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         frame = 3;
     if (reaction.palmJoy > .5f)
         frame = 2;
+    if (caught > .5f)
+        frame = 3;
     vec2 tile = vec2(frame % 2, frame / 2) * .5f;
     for (auto& part : parts)
         for (size_t k = 0; k < part.expressionUV.size(); ++k)
@@ -969,7 +983,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     vec3 lip(-.032f, -.032f, lipOffset + .023f);
     vec3 tip = (rest("head") - shoulderCenter) / height + mat3(head) * lip;
     float mic = sing * (1 - cover) * (1 - five) * (1 - solo.amount);
-    mic *= 1 - smoothstep(0.f, .4f, t) * (1 - smoothstep(3.75f, 4.25f, t));
+    mic *= 1 - std::max(caught, smoothstep(0.f, .4f, t) * (1 - smoothstep(3.75f, 4.25f, t)));
     micSize = 0;
     for (int i : {0, 1}) {
         float s = i ? -1.f : 1.f;

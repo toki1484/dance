@@ -96,16 +96,21 @@ inline void palmHearts(Concert& c, vec3 origin, float age, int side, float maxDe
 
 // The caller follows the two palms up to release, then holds that position.
 // The entire finale is sampled from song time so both eyes see the same pose.
-inline void heartFinale(Concert& c, vec3 origin, float age, float maxDepth, vec2 face) {
+inline void heartFinale(Concert& c, vec3 origin, float age, float maxDepth, vec2 face, int side,
+                        bool caught) {
     if (age < .45f || age >= 4.25f)
         return;
     const float trace = smoothstep(.45f, 1.25f, age);
     const float flight = smoothstep(2.15f, 3.25f, age);
     const float burst = clamp(age - 3.25f, 0.f, 1.f);
     const float solid = 1 - smoothstep(0.f, .32f, burst);
+    const bool celebrate = caught && age >= 2.9f;
+    // The head tilts as the eyes open. Leave extra space for the moving
+    // cheek and mouth as the arcs sweep up past the face.
+    const float clearance = 5.f + (celebrate ? 6.5f * smoothstep(3.05f, 3.38f, age) : 0.f);
     auto room = [&](vec3 p) {
         auto space = c.room(p);
-        return std::min({space.x, space.y, p.y, 45.f - p.y, distance(face, vec2(p)) - 5.f}) - .3f;
+        return std::min({space.x, space.y, p.y, 45.f - p.y, distance(face, vec2(p)) - clearance}) - .3f;
     };
     auto glint = [&](vec3 p, float r, Color hue, float alpha) {
         r = std::min(r, room(p));
@@ -119,19 +124,24 @@ inline void heartFinale(Concert& c, vec3 origin, float age, float maxDepth, vec2
     float size = clamp(.5f * (face.y - 6.f), 7.f, 14.f);
     float hold = 2.2f + .13f * sinf(age * circleRad * 2.f) + 1.65f * smoothstep(1.65f, 2.15f, age);
     float r = mix(hold, size, flight);
-    vec3 p = mix(origin, vec3(0, r + 2.f, 0), flight);
+    // Aim the leading lobe at the selected side. Account for the rolled
+    // rim's depth at full size before choosing the end of the arc.
+    float target = std::min(12.5f, c.room({0, 0, maxDepth - .3f * size}).x - 1.11f * size - .3f);
+    float arc = sinf(.5f * circleRad * flight);
+    vec3 p = mix(origin, vec3(side * target, r + 2.f, 0), flight);
+    p += vec3(side * 1.6f, 1.3f, 0) * arc;
     p.z = mix(clamp(origin.z - 4.f, 4.f, maxDepth - 12.f), maxDepth - .56f * r, flight);
-    float edge = c.room({0, 0, maxDepth}).x - 1.15f * r;
+    float edge = c.room({0, 0, p.z + .26f * r}).x - 1.11f * r - .3f;
     p.x = clamp(p.x, -edge, edge);
     p.y = clamp(p.y, r + 1.f, std::max(r + 1.f, face.y - 5.f - .92f * r));
-    float wave = sinf(circleRad * flight);
+    float wave = side * sinf(circleRad * flight);
     float yaw = .24f * wave, roll = -.14f * wave;
     mat3 basis(rot(roll, Z) * rot(yaw, Y));
     float rimZ = mix(std::min(origin.z, maxDepth - .5f), p.z, smoothstep(.91f, 1.25f, age));
 
     // Twin twisting satin tails bow out behind the two lobes.
     if (flight > 0 && solid > 0) {
-        for (int side : {-1, 1})
+        for (int wing : {-1, 1})
             for (int strand : {-1, 1}) {
                 vec3 left{}, right{};
                 vec4 shade{};
@@ -140,7 +150,8 @@ inline void heartFinale(Concert& c, vec3 origin, float age, float maxDepth, vec2
                     float a = circleRad * (t - .57f * flight);
                     float fold = strand * cosf(a);
                     float x = .45f * r + (5.f + 10.f * flight) * sinf(3.f * t) + fold * 2.5f;
-                    vec3 q = p + vec3(side * x, mix(-.55f * r, 20.f, t), -13.f * t + 2.5f * strand * sinf(a));
+                    vec3 q = p + vec3(wing * x, mix(-.55f * r, 20.f, t), -13.f * t + 2.5f * strand * sinf(a));
+                    q.x -= side * flight * (6.f * t + 5.f * sinf(3.f * t));
                     q.z = std::max(.1f, q.z);
                     float space = room(q);
                     if (space <= 0) {
@@ -148,7 +159,7 @@ inline void heartFinale(Concert& c, vec3 origin, float age, float maxDepth, vec2
                         continue;
                     }
                     float w = std::min(.86f * space, (1 - t) * (.32f + 1.1f * std::abs(fold)));
-                    vec3 span = vec3(side, -.5f * cosf(3.f * t), 0) * w;
+                    vec3 span = vec3(wing, -.5f * cosf(3.f * t), 0) * w;
                     auto col =
                         mix(rgba(strand > 0 ? 0xff277c : 0xff973f), rgba(0xffecf7), .42f + .42f * fold);
                     col.a = flight * solid * (1 - t * t);
@@ -170,11 +181,11 @@ inline void heartFinale(Concert& c, vec3 origin, float age, float maxDepth, vec2
         if (fill > 0)
             candyHeart(c.front, p, r * (.2f + .8f * fill), roll, yaw, 0xff0959, fill * solid);
         float h = std::min({p.y - .5f, 45.f - p.y, r * 1.6f});
-        c.halo(c.glow, p, 1.6f * r, h, 0xff4196, solid * (.29f + .33f * flight));
-        for (int side : {-1, 1}) {
+        c.halo(c.glow, p, std::min(1.6f * r, c.room(p).x - .3f), h, 0xff4196, solid * (.29f + .33f * flight));
+        for (int wing : {-1, 1}) {
             auto at = [&](float t) {
                 return vec3(p.x, p.y, rimZ) +
-                       basis * (Concert::heartEdge(t * side * circleRad * .5f) * (1.1f * r));
+                       basis * (Concert::heartEdge(t * wing * circleRad * .5f) * (1.1f * r));
             };
             vec3 prev = at(0);
             for (int i = 1; i <= 32; ++i) {
@@ -182,7 +193,7 @@ inline void heartFinale(Concert& c, vec3 origin, float age, float maxDepth, vec2
                 vec3 q = at(t);
                 float w = std::min({room(prev), room(q), .22f + .3f * flight});
                 if (w > 0) {
-                    c.front.line(prev, q, 2 * w, rgba(0xff4596, solid));
+                    c.front.line(prev, q, 2 * w, rgba(celebrate ? gold : 0xff4596, solid));
                     c.glow.line(prev, q, w, rgba(white, solid));
                 }
                 if (i % 7 == 4)
@@ -195,10 +206,37 @@ inline void heartFinale(Concert& c, vec3 origin, float age, float maxDepth, vec2
             // A spray of light catches the upper edge as it comes forward.
             for (int i = 0; i < 4; ++i) {
                 float t = fract(age * 1.3f + .25f * i);
-                vec3 q = p + vec3(side * (.72f + .15f * i), .82f - .15f * i, .24f) * r +
-                         vec3(side * 2.5f, 6, -4) * t;
+                vec3 q = p + vec3(wing * (.72f + .15f * i), .82f - .15f * i, .24f) * r +
+                         vec3(wing * 2.5f, 6, -4) * t;
                 glint(q, (1.8f + .44f * (i % 2)) * sinf(t * circleRad * .5f), i % 2 ? gold : white,
                       solid * fill);
+            }
+        }
+    }
+    // Two counter-rotating arcs flash around the caught heart. Keep their
+    // highlights outside the singer's wink as the halo opens into a shower.
+    if (celebrate) {
+        float shine = 1 - smoothstep(.35f, .94f, burst);
+        for (int band : {-1, 1}) {
+            float radius = r + 2.9f + burst * 5.f + band * .85f;
+            vec3 previous{};
+            float space = 0;
+            Color hue = band > 0 ? gold : Concert::ice;
+            for (int i = 0; i <= 72; ++i) {
+                float a = circleRad * i / 72 + band * (age - 2.9f) * 1.8f;
+                vec3 q = p + vec3(radius * cosf(a), .83f * radius * sinf(a), r * .37f * band * cosf(a));
+                q.x -= side * burst * 6.f;
+                q.y += burst * 6.f;
+                float available = room(q);
+                float w = std::min({.38f, space, available});
+                if (w > 0 && i % 12 < 10) {
+                    c.front.line(previous, q, w * 1.6f, rgba(hue, shine));
+                    c.glow.line(previous, q, w * 3.f, rgba(hue, .56f * shine));
+                }
+                if (i % 12 == 4)
+                    glint(q, 2.6f, hue, shine);
+                previous = q;
+                space = available;
             }
         }
     }
@@ -211,20 +249,23 @@ inline void heartFinale(Concert& c, vec3 origin, float age, float maxDepth, vec2
         float a = (i + .5f) * circleRad / 30 + .2f * u;
         vec3 d = Concert::radial(a);
         vec3 q = p + d * (r * .58f + u * (10.f + i % 5 * 2.1f));
+        q.x -= side * u * 8.f;
         q.y += u * 8.f;
         q.z = mix(p.z - 9.f + i % 4 * 2.f, maxDepth - 1.8f, u);
         // The tip of a domed heart can clear the inclined stand while its
         // raised centre clips it. Reserve the entire dome, in both eyes.
-        float extent = room(q + Z * (i % 3 == 0 ? 1.8f : 0.f));
+        bool bonus = celebrate && i % 6 == 4;
+        bool jewel = i % 3 == 0 || bonus;
+        float extent = room(q + Z * (jewel ? 1.8f : 0.f));
         if (extent <= 0)
             continue;
-        if (i % 3 == 0) {
+        if (jewel) {
             float scale = std::min(extent * .8f, 1.9f + .74f * sinf(a * 4 + burst * 6));
-            candyHeart(c.front, q, scale, .5f * sinf(a + u * 5), .21f * cosf(a), i % 2 ? 0xff176e : 0xff639a,
-                       alpha);
+            Color hue = bonus ? 0xff970d : i % 2 ? 0xff176e : 0xff639a;
+            candyHeart(c.front, q, scale, .5f * sinf(a + u * 5), .21f * cosf(a), hue, alpha);
             c.halo(c.glow, q, scale, scale, pink, .67f * alpha);
         } else {
-            auto hue = i % 2 ? gold : white;
+            auto hue = i % 2 ? gold : celebrate ? Concert::ice : white;
             vec3 tail = q - d * std::min(extent, 4.f * (1 - u));
             c.front.line(tail, q, .28f, rgba(hue, alpha * (1 - u)));
             glint(q, 1.75f - .25f * (i % 4), hue, alpha);

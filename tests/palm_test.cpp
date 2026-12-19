@@ -61,6 +61,33 @@ int main() {
         assert(gift.heartAge == Game::PalmTap::release && gift.palmJoy == 1);
         assert(duet.sample(g, 1000, -15, true, true, false).heartAge == gift.heartAge);
         assert(g.palm.age(103.75) < 0 && g.palm.steps(103.75) == 0);
+        // The gift travels opposite the last hand. Keeping that last
+        // position, losing tracking, or pressing both keys cannot catch it.
+        assert(g.palm.catchSide == -g.palm.side && !g.palm.caught());
+        const float target = g.palm.catchSide * Game::PalmTap::catchMM;
+        g.tick(102.39, target);
+        g.tick(102.4, -target);
+        g.tick(102.41, target, false);
+        g.tick(102.42, bad);
+        g.tick(102.43, target, true, Game::conflict);
+        g.tick(102.44, target, true, g.palm.side * 25);
+        g.tick(102.45, target * 1.31f);
+        g.tick(102.46, target * .69f);
+        assert(!g.palm.catches && !g.palm.caught());
+        auto skipped = g;
+        skipped.tick(102.95, target);
+        assert(!skipped.palm.caught() && !duet.sample(skipped, 2, target, true, false, false).catchWink);
+        if (id % 2)
+            g.tick(102.47, bad, false, g.palm.catchSide * 25);
+        else
+            g.tick(102.47, target + 5);
+        assert(g.palm.caught() && g.palm.catches == 1 && g.palm.caughtAt == 102.47);
+        g.tick(102.8, target);
+        assert(g.palm.catches == 1 && g.palm.caughtAt == 102.47);
+        assert(!g.hp && !g.score && !g.combo && g.live.total == skipped.live.total);
+        assert(duet.sample(g, 2, target, true, false, false).catchWink == 1);
+        assert(duet.sample(g, 800, 0, true, true, false).catchWink == 1);
+        assert(!duet.sample(g, 801, target, false, false, true).catchWink);
         g.advance(103.99);
         assert(duet.sample(g, 1001, 0, true, false, false).heartAge == 3.25f);
         assert(duet.sample(g, 1001, 0, false, false, true).heartAge < 0);
@@ -130,10 +157,31 @@ int main() {
         assert(g.meetPalm(17, true, 0, 11, -11));
     }
     assert(g.palm.finales == 1 && g.palm.age(101) > Game::PalmTap::release && g.palm.age(102) < 0);
+    assert(g.palm.catchSide == -1);
+    // Use normalized travel time even on a compressed imported ending.
+    g.tick(g.palm.finaleAt + 3.1 * g.palm.duration / Game::PalmTap::span, -17);
+    assert(g.palm.catches == 1);
     g.musicEnd = 170;
     g.finishBeat = 172;
     g.highlights.resize(175, 1);
     assert(!g.soloAt(101).jump && !g.palmCue().reach);
     g.advance(106);
     assert(g.meetPalm(-17, true, 0, 11, -11) && g.palm.streak == 1 && g.palm.count == 4);
+    // Imported choruses can line up with a scored CHOOSE prompt.
+    // Preserve the normal gift, without an invisible catch over the cue.
+    g.start(2, 0);
+    g.localBpm = 130;
+    g.localStyle = 2;
+    g.musicEnd = 140;
+    g.finishBeat = 142;
+    g.highlights.assign(145, 1.f);
+    g.gate = 104;
+    for (double b : {78., 90., 99.}) {
+        g.advance(b);
+        assert(g.meetPalm(17, true, 0, 11, -11));
+    }
+    g.tick(102.75, -17);
+    assert(g.palm.finales == 1 && !g.palm.catchSide && !g.palm.catches);
+    g.start(0);
+    assert(!g.palm.caught() && !g.palm.catches && !g.palm.catchSide);
 }

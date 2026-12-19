@@ -38,6 +38,14 @@ class Duet {
         if (r.heartAge >= 0)
             r.palmJoy =
                 std::max(r.palmJoy, ramp((r.heartAge - .96) / .68) * (1 - ramp((r.heartAge - 3.34) / .91)));
+        if (r.heartAge >= 0 && g.palm.caught()) {
+            // Use song seconds so the wink remains legible at high BPM,
+            // freezes on pause, and yields to the next imported phrase.
+            double t = g.seconds(g.beat - g.palm.caughtAt);
+            r.catchWink = ramp(t / .075) * (1 - ramp((t - .52) / .14));
+            if (g.localBpm > 0)
+                r.catchWink *= 1 - ramp((r.heartAge - 3.98) / .27);
+        }
         r.chorus = g.chorusAt(g.beat);
         r.variant = g.variant;
         r.solo = g.soloAt(g.beat);

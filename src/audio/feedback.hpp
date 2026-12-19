@@ -130,6 +130,10 @@ class Feedback {
         if (bank)
             play(bank->heart());
     }
+    void catchHeart() noexcept {
+        if (bank)
+            play(bank->catchHeart());
+    }
     void stop() noexcept {
         for (auto& voice : voices)
             if (voice.started) {

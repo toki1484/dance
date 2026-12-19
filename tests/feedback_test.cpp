@@ -84,6 +84,21 @@ int main() {
     assert(std::all_of(heart.begin(), heart.end(), [](int16_t x) { return std::abs(int(x)) < 4096; }));
     for (int side : {0, 1})
         assert(power(heart, side) > heart.size() / 2 * 1200. * 1200.);
+
+    const auto& caught = cues.catchHeart();
+    add(caught, .26);
+    assert(&caught == &cues.catchHeart());
+    for (int side : {0, 1}) {
+        double meanSquare = power(caught, side) / (caught.size() / 2);
+        assert(meanSquare > 450 * 450 && meanSquare < 800 * 800);
+    }
+    // At 160 BPM a catch 1.1 beats after release overlaps the last sparkle.
+    // Keep the pair within the same headroom as the release alone.
+    size_t offset = 2 * size_t(std::lround(1.1 * 60 * orbitfx::rate / 160));
+    for (size_t i = 0; i < caught.size(); ++i) {
+        int tail = offset + i < heart.size() ? heart[offset + i] : 0;
+        assert(std::abs(caught[i] + tail) < 4096);
+    }
     assert(bytes < 1152 * 1024);
     std::cout << "Stereo feedback cues: " << bytes << " bytes of PCM\n";
 }

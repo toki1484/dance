@@ -202,6 +202,17 @@ inline Cue heart() {
     // Keep the overlapping bells within the built-in music's headroom.
     return p.finish(.125f);
 }
+
+inline Cue catchHeart() {
+    Phrase p;
+    // Answer the release with a softer G to C chime. Its octave echoes
+    // spread apart briefly as the two lower bells settle in the centre.
+    p.bell(0, 1568, .144f, .057f, 0, .22f);
+    p.bell(.014f, 3136, .105f, .031f, -.44f, .12f);
+    p.bell(.045f, 2093, .205f, .071f, 0, .19f);
+    p.bell(.082f, 4186, .128f, .029f, .44f, .10f);
+    return p.finish(.066f);
+}
 } // namespace detail
 
 class Bank {
@@ -211,6 +222,7 @@ class Bank {
     };
     std::array<Timbre, 3> sounds;
     Cue heartSound = detail::heart();
+    Cue catchSound = detail::catchHeart();
     const Timbre& get(int route) const noexcept { return sounds[std::clamp(route, -1, 1) + 1]; }
 
   public:
@@ -241,6 +253,7 @@ class Bank {
     const Cue& choose(int route) const noexcept { return get(route).choose; }
     const Cue& highFive(int route) const noexcept { return get(route).highFive; }
     const Cue& heart() const noexcept { return heartSound; }
+    const Cue& catchHeart() const noexcept { return catchSound; }
     const Cue& link(int route) const noexcept { return get(route).link; }
 };
 } // namespace orbitfx
