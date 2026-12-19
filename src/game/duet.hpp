@@ -32,6 +32,8 @@ class Duet {
             if (age >= 0 && age <= Game::Stroke::duration)
                 r.touch[i] = float(age);
         }
+        const double sinceTap = g.beat - g.palm.at;
+        r.palmJoy = ramp(sinceTap / .15) * (1 - ramp((sinceTap - 1.4) / 1.1));
         r.chorus = g.chorusAt(g.beat);
         r.variant = g.variant;
         r.solo = g.soloAt(g.beat);

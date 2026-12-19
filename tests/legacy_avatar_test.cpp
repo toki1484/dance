@@ -79,8 +79,10 @@ int main() {
     Avatar avatar;
     avatar.load(file);
     assert(avatar.legacy);
-    auto face = [&](float beat) {
-        avatar.pose(beat, 0);
+    auto face = [&](float beat, float joy = 0.f) {
+        Reaction reaction;
+        reaction.palmJoy = joy;
+        avatar.pose(beat, 0, {}, 0, 0, reaction);
         return avatar.parts.at(0).points.at(2).p;
     };
     auto near = [](float a, float b) { return std::abs(a - b) < 1e-5f; };
@@ -90,6 +92,12 @@ int main() {
     assert(near(face(15.4f).x, .06f));
     assert(near(face(.4f).z, .033f));
     assert(near(face(0).x, 0));
+
+    // A high five overrides a blink or sung vowel, then gives the face back.
+    assert(near(face(2.25f, 1).x, .06f));
+    assert(near(face(.4f, 1).z, 0));
+    assert(near(face(.4f, .5f).z, .0165f));
+    assert(near(face(.4f).z, .033f));
 
     // A broken replacement must leave both the mesh and its bindings usable.
     doc["nodes"][10]["skin"] = 9;
@@ -120,6 +128,25 @@ int main() {
     writeModel(file, doc);
     avatar.load(file);
     assert(!avatar.legacy && near(face(2.25f).x, .02f));
+    assert(near(face(2.25f, 1).x, .02f)); // no smile available
+
+    // An empty preset can still have named smiling eyes and mouth, as in XYNA.
+    auto named = doc;
+    named["extensions"]["VRMC_vrm"]["expressions"]["preset"]["happy"] = J::object();
+    named["meshes"][0]["extras"]["targetNames"] = {"face.E_Smile", "face.M_Happy"};
+    writeModel(file, named);
+    avatar.load(file);
+    auto smile = face(2.25f, 1);
+    assert(near(smile.x, .08f) && near(smile.z, .1f));
+    assert(near(face(2.25f).x, .02f));
+
+    modern["expressions"]["preset"]["happy"]["morphTargetBinds"] =
+        J::parse(R"([{"node":10,"index":0,"weight":0.75}])");
+    writeModel(file, doc);
+    avatar.load(file);
+    assert(near(face(2.25f, 1).x, .06f));
+    assert(near(face(2.25f, .5f).x, .04f));
+    assert(near(face(2.25f).x, .02f));
 
     // Encode the vowels as distinct depths on the same mouth vertex. Doubling
     // each weight leaves room for dynamics without overlapping the ranges.

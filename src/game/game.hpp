@@ -147,6 +147,19 @@ struct Flight {
 };
 struct Game {
     LiveMeter live;
+    // Optional audience interaction. A two-hand offer still belongs to one
+    // bar and can trigger just once. It is independent of scored head cues.
+    struct PalmTap {
+        int count = 0, side = 0;
+        double at = -10;
+        static constexpr float open = .75f, tolerance = 5.f;
+        bool consumed(double now) const { return std::floor(at / 4) == std::floor(now / 4); }
+        // Project the posed hand onto the same mm scale as the head rail.
+        // Keep even a small avatar's hands outside the neutral band.
+        static float target(int side, float handX) {
+            return side * std::clamp(1.5f * side * handX, 15.f, 19.f);
+        }
+    } palm;
     int difficulty = 1;
     int id = 0, hp = 100, score = 0, combo = 0, best = 0, counts[4] = {}, bonus = 0, grade = -1, hitLane = 0;
     double beat = 0, last = -10, flash = -10, fever = -10;
@@ -238,6 +251,31 @@ struct Game {
                 fullBar &= chorusAt(start + i) >= .7f;
         return ChorusMove::sample(localBpm > 0 ? localStyle : id, variant, bar, float(b - start), power,
                                   fullBar);
+    }
+    ChorusMove palmCue() const {
+        if (over() || palm.consumed(beat))
+            return {};
+        // Lead the hand by a fraction of a beat, but never invite a touch
+        // for a weak or fading highlight that doesn't open the palm.
+        auto move = soloAt(beat);
+        if (move.reach >= PalmTap::open)
+            return move;
+        auto next = soloAt(beat + .8);
+        return next.reach >= PalmTap::open ? next : ChorusMove{};
+    }
+    bool meetPalm(float lean, bool tracked, int manual, float rightX, float leftX) {
+        if (over() || palm.consumed(beat) || manual == conflict ||
+            (!manual && (!tracked || !std::isfinite(lean))))
+            return false;
+        const auto move = soloAt(beat);
+        int side = (manual ? manual : lean) < 0 ? -1 : 1;
+        float x = side > 0 ? rightX : leftX;
+        if (move.reach < PalmTap::open || !move.offers(side) || !std::isfinite(x))
+            return false;
+        if (!manual && std::abs(lean - PalmTap::target(side, x)) > PalmTap::tolerance)
+            return false;
+        palm = {palm.count + 1, side, beat};
+        return true;
     }
     double tempo() const { return localBpm > 0 ? localBpm : songs[id].bpm; }
     bool noFail() const { return difficulty == 0; }

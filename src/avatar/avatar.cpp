@@ -652,6 +652,22 @@ void Avatar::applyExpressions(float beat, float energy, float jump, const Reacti
     float rest = std::max(joy, 1 - mouth * gain);
     weights[OpenSmile] = joy + (morphs[OpenSmile].empty() ? 0 : .31f * smile * (rest - joy));
     weights[Smile] = (.42f + .55f * smile) * (1 - .66f * cool) * (rest - weights[OpenSmile]);
+
+    // A palm contact can land midway through a blink, wink or sung vowel.
+    // Crossfade the whole face so those shapes cannot mask the reward.
+    const float delight = clamp(reaction.palmJoy, 0.f, 1.f);
+    if (delight > 0 && (!morphs[Happy].empty() || !morphs[OpenSmile].empty() || !morphs[Smile].empty())) {
+        for (float& weight : weights)
+            weight *= 1 - delight;
+        weights[Happy] += delight;
+        // XYNA uses separate smiling eyes and mouth. A VRM happy/joy
+        // preset already supplies the full expression.
+        if (!morphs[OpenSmile].empty()) {
+            weights[OpenSmile] += delight;
+            weights[Gentle] += .8f * delight;
+        } else if (morphs[Happy].empty())
+            weights[Smile] += delight;
+    }
     for (const auto& r : restPoints) {
         auto& v = parts[r.part].points[r.vertex];
         v.p = r.p;
@@ -855,6 +871,8 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         frame = 0;
     if (solo.style == 2 && solo.pose > .58f)
         frame = 3;
+    if (reaction.palmJoy > .5f)
+        frame = 2;
     vec2 tile = vec2(frame % 2, frame / 2) * .5f;
     for (auto& part : parts)
         for (size_t k = 0; k < part.expressionUV.size(); ++k)

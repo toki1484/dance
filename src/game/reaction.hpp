@@ -8,6 +8,7 @@ struct Reaction {
     int route = 0, previousRoute = 0;
     float routeMix = 1.f;
     float chorus = 0;
+    float palmJoy = 0;
     int variant = 0;
     ChorusMove solo;
     // Age in beats, indexed by the avatar's left and right hands.

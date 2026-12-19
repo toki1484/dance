@@ -11,6 +11,8 @@ struct ChorusMove {
     float jump = 0, approach = 0, retreat = 0;
     bool twoHands() const { return style == 0 || style == 2 || style == 9; }
 
+    bool offers(int side) const { return twoHands() || side == hand; }
+
     enum Action { Dance, Pose, Reach, Spin, Pivot, Jump };
     static constexpr Action bars[][8] = {
         {Spin, Pose, Jump, Dance, Reach, Pivot, Jump, Pose},  // Lemon Orbit
@@ -54,7 +56,7 @@ struct ChorusMove {
             break;
         case Reach:
             m.retreat = power * ease(late ? 1.48f : 0.f, late ? 1.87f : .6f) *
-                       (1 - ease(late ? 1.87f : .6f, late ? 2.52f : 1.55f));
+                        (1 - ease(late ? 1.87f : .6f, late ? 2.52f : 1.55f));
             m.approach =
                 power * ease(late ? 1.8f : .52f, late ? 2.44f : 1.56f) * (1 - ease(late ? 3.3f : 2.82f, 4.f));
             m.reach = power * ease(late ? 1.99f : .86f, late ? 2.66f : 1.82f) *

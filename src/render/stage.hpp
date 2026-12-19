@@ -470,7 +470,7 @@ struct Stage : DuetView {
         panel(0, 0, 63, 124, iris);
         text.jp(U"遊び方", 0, 56, 4.35f, snow);
         text.jp(U"選曲中は上下で難易度を変更", 0, 50.6f, 2.35f, ice);
-        text.jp(U"判定ラインに重なる瞬間に押してね", 0, 46, 2.48f, ice);
+        text.jp(U"判定ラインに重なる瞬間に押してね", 0, 46, 2.29f, ice);
         for (int i = 0; i < 4; i++) {
             float x = (i - 1.5f) * 13;
             front.pill({x, 37, 0}, 11, 8, rgba(lanes[i]), 1.8f);
@@ -500,12 +500,13 @@ struct Stage : DuetView {
         text.jp(U"O で音楽を追加   Tab で切替", 0, -26, 2.26f, lemon);
         text.jp(U"左右キーでタイミング調整", 0, -31.5f, 2.46f, snow);
         text.label("<   " + std::to_string(offset) + " ms   >", 0, -37, 3.64f, ice);
-        text.jp(U"音が遅い場合は値を増やす", 0, -43, 2.1f, lilac);
-        text.jp(U"次の合図で中央へ　頭のミスは５００点減点", 0, -48.f, 2.34f, lemon);
+        text.jp(U"音が遅い場合は値を増やす", 0, -41.9f, 2.1f, lilac);
+        text.jp(U"HIGH FIVE　手に頭を合わせてね", 0, -45.7f, 2.2f, love);
+        text.jp(U"次の合図で中央へ　頭のミスは５００点減点", 0, -49.5f, 2.15f, lemon);
         text.jp(ps5()   ? U"M  VRMを選択    △  切替"
                 : pad() ? U"M  VRMを選択    Y  切替"
                         : U"M  VRMを選択    V  切替",
-                0, -52.7f, 2.34f, ice);
+                0, -53.4f, 2.2f, ice);
         text.jp(ps5() ? U"○  戻る" : pad() ? U"A  戻る" : U"Enter  戻る", 0, -57.5f, 2.65f, snow);
     }
     void studioCard() {
@@ -554,6 +555,15 @@ struct Stage : DuetView {
             topText.label("PC 2D  /  " + connection + "  /  F1 XR   F9 3D", 0, y, 1.9, white);
         }
     }
+    void positionSinger(bool landscape) {
+        wide = landscape;
+        lift = 0;
+        if (mode == Menu && !wide && !studio)
+            lift = 2.8f + std::max(0.f, placement.slide()) * .46631f;
+        if (mode == Playing)
+            lift = (wide ? 11.65f : 10.7f) - (placement.size == 1 ? 5.75f : 0.f);
+        travel(placement);
+    }
     void make(Avatar& dancer, float time) {
         beat = studio ? .7f : mode == Playing ? float(game.beat) : float(time * tempo() / 60);
         if (library.active) {
@@ -574,6 +584,14 @@ struct Stage : DuetView {
                                game.route < 0 ? love : electric);
             dancer.uploadPose();
             measure(dancer);
+            // Judge once, after skinning, on the MN1's panel. The desktop
+            // mirror and the two eyes can redraw without consuming a touch.
+            if (mode == Playing && !paused && !studio && solo.reach >= Game::PalmTap::open) {
+                positionSinger(false);
+                if (game.meetPalm(lean, tracked, manualLean, palms[0].x + singerShift.x,
+                                  palms[1].x + singerShift.x))
+                    tapOrigin = palms[game.palm.side > 0 ? 0 : 1] + singerShift;
+            }
         }
         layout(dancer, false);
     }
@@ -611,11 +629,7 @@ struct Stage : DuetView {
             instructions();
             return;
         }
-        if (mode == Menu && !wide && !studio)
-            lift = 2.8f + std::max(0.f, placement.slide()) * .46631f;
-        if (mode == Playing)
-            lift = (wide ? 11.65f : 10.7f) - (placement.size == 1 ? 5.75f : 0.f);
-        travel(placement);
+        positionSinger(landscape);
         podium(dancer, placement, mode == Playing, floorShift, singerShift);
         if (mode == Playing) {
             float since = beat - game.fever;
@@ -639,6 +653,7 @@ struct Stage : DuetView {
             lightShow(placement);
             routeShow(game);
             volleys(game);
+            palmShow();
             playStats();
             if (paused) {
                 overlay.box({0, 0, 0}, half() * 2, 140, rgba(0x070819, .73f));

@@ -497,16 +497,17 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
 // and charts belong to the game. Only this test harness simulates presses.
 void samples(Stage& st, Avatar& a, bool save) {
     // Frames 38–47 capture the ten signature poses in song order.
-    const float t[] = {0,     2.25f, 4.1f,   8.16f,  9.32f,  14.12f, 17.2f,  0,      104,   16.5f,
-                       18.5f, 20.4f, 22.4f,  0,      0,      32.55f, 0,      0,      0,     23,
-                       104,   4.2f,  16.45f, 10.35f, 14.24f, 16.34f, 30.18f, 30.58f, 0,     104,
-                       34.2f, 6.35f, 8.54f,  13.34f, 29.32f, 14.84f, 31.33f, 19.25f, 74,    78,
-                       70,    74,    74,     94,     70,     78,     78,     78,     12.4f, 12.5f,
-                       68.8f, 72.6f, 74.f,   80.5f,  86.f,   85.34f, 87.15f};
+    const float t[] = {0,      2.25f,  4.1f,   8.16f,  9.32f,  14.12f, 17.2f, 0,     104,   16.5f, 18.5f,
+                       20.4f,  22.4f,  0,      0,      32.55f, 0,      0,     0,     23,    104,   4.2f,
+                       16.45f, 10.35f, 14.24f, 16.34f, 30.18f, 30.58f, 0,     104,   34.2f, 6.35f, 8.54f,
+                       13.34f, 29.32f, 14.84f, 31.33f, 19.25f, 74,     78,    70,    74,    74,    94,
+                       70,     78,     78,     78,     12.4f,  12.5f,  68.8f, 72.6f, 74.f,  80.5f, 86.f,
+                       85.34f, 87.15f, 74.55f, 75.09f, 78.88f, 74.93f, 77.41f};
     for (int j = 0; j < int(std::size(t)); j++) {
         auto& g = st.game;
         bool easy = j == 13 || (j >= 17 && j <= 21);
-        g.start(j >= 38 && j < 48 ? j - 38 : j >= 9 ? 7 : 0, easy ? 0 : j >= 9 ? 2 : 1);
+        int id = j == 59 || j == 61 ? 2 : j == 60 ? 8 : j >= 38 && j < 48 ? j - 38 : j >= 9 ? 7 : 0;
+        g.start(id, easy ? 0 : j >= 9 ? 2 : 1);
         st.help = j == 16 || j == 18;
         bool menu = st.help || j == 0 || j == 7 || j == 13 || j == 14 || j == 17;
         st.albumOpen = j == 28;
@@ -519,6 +520,10 @@ void samples(Stage& st, Avatar& a, bool save) {
         }
         auto lean = [&](double b) {
             if (!st.tracked)
+                return 0.f;
+            if (j >= 57 && j <= 60 && b >= (j == 59 ? 78 : 74))
+                return j >= 59 ? 17.f : -17.f;
+            if (j == 61 && b > 77)
                 return 0.f;
             if (j == 49 || b < 12 || std::fmod(b, 16.) < 12)
                 return 0.f;
@@ -534,6 +539,11 @@ void samples(Stage& st, Avatar& a, bool save) {
                 break;
             g.tick(n.beat, lean(n.beat));
             g.press(n.lane);
+            if (j >= 57 && j <= 60 && n.beat == (j == 59 ? 78 : 74)) {
+                st.lean = lean(n.beat);
+                st.make(a, .12f);
+                check(g.palm.count == 1 && g.palm.side == (j >= 59 ? 1 : -1), "Wrong palm selected");
+            }
         }
         st.lean = lean(t[j]);
         g.tick(t[j], st.lean);
@@ -562,7 +572,11 @@ void samples(Stage& st, Avatar& a, bool save) {
                     check(j == 50 ? st.jump > .98f : st.jump == 0, "Unexpected jump in chorus");
                     check(j != 52 || st.fx.solo.reach == 1, "Missing invitation");
                     check(j != 53 || st.fx.highFive > .9f, "Chorus interrupted high five");
-                    check(j < 54 || st.fx.solo.turn == 1, "Missing pivot");
+                    check(j < 54 || j >= 57 || st.fx.solo.turn == 1, "Missing pivot");
+                    if (j >= 57 && j <= 60)
+                        check(g.palm.count == 1 && st.fx.palmJoy == 1, "Missing smile or duplicate tap");
+                    if (j == 52 || j == 61)
+                        check(!g.palm.count && g.palmCue().reach > 0, "Missing palm cue");
                 }
                 if (j == 48 || j == 49)
                     check(g.headGrade == (j == 48 ? 0 : 3), "Unexpected head grade");
@@ -723,6 +737,41 @@ void liveTest(Stage& st, Avatar& dancer) {
     }
     check(peak > 2.f && peak - back > 2.4f, "Insufficient depth change on the jump");
     check(leap > 2.f && leap - landing > 2.4f, "Insufficient chorus depth on the jump");
+    // The hand in Star Relay is on screen left. A paused or stale head
+    // sample cannot trigger the animation. Repeating a layout cannot replay it.
+    g.beat = 74;
+    g.gate = 76;
+    st.lean = -17;
+    st.make(dancer, 0);
+    check(!g.palm.count, "Untracked contact");
+    st.tracked = st.paused = true;
+    st.make(dancer, 1);
+    check(!g.palm.count, "Paused contact");
+    st.paused = false;
+    st.make(dancer, 2);
+    check(g.palm.count == 1 && g.palm.side == -1 &&
+              length(st.tapOrigin - st.singerShift - st.palms[1]) < .001f,
+          "Contact did not start on the offered palm");
+    st.layout(dancer, true);
+    g.beat = 75.25;
+    st.make(dancer, 3);
+    check(g.palm.count == 1 && st.fx.palmJoy == 1, "Missing palm feedback");
+    auto hearts = renderPair(target, array, st, dancer, eyes);
+    st.paused = true;
+    st.make(dancer, 4);
+    auto frozen = renderPair(target, array, st, dancer, eyes);
+    st.make(dancer, 10);
+    check(frozen == renderPair(target, array, st, dancer, eyes), "Paused hearts moved");
+    st.paused = false;
+    // Remove only the burst. Count pixels on the performer side, away from
+    // the score and the hint, so the resulting disparity belongs to hearts.
+    g.palm.count = 0;
+    st.layout(dancer, false);
+    auto plain = renderPair(target, array, st, dancer, eyes);
+    float left = changedX(hearts, plain, 0, {-17, 23}, {17, 22});
+    float right = changedX(hearts, plain, 1, {-17, 23}, {17, 22});
+    std::cerr << "Palm hearts L-R " << left - right << " mm\n";
+    check(left - right > 2.1f, "Hearts did not fly out in front of the panel");
     glDeleteTextures(1, &array);
 
     for (int size : {0, 1, 2}) {

@@ -104,7 +104,8 @@ struct Volley : Show {
             for (int lane = 0; lane < 4; ++lane)
                 if (stroke.lanes & (1u << lane))
                     returnNote(lane, palm, age / float(Game::Stroke::contact), hue);
-            if (age >= Game::Stroke::contact)
+            bool offered = solo.reach >= .35f && solo.offers(hand ? -1 : 1);
+            if (!offered && age >= Game::Stroke::contact)
                 impact(palm, hand, stroke.route, age - float(Game::Stroke::contact), hue);
         }
     }

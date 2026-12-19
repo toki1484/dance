@@ -73,7 +73,8 @@ struct Show : Highway {
         // Keep a spin near the centre and let its supporting foot pivot.
         const float drive = mix(energy, .72f + .28f * energy, chorus);
         const float scale = placement.depth == 0 ? .56f : 1.f;
-        const float advance = 24.f * solo.approach - 11.f * solo.retreat + 14.f * solo.pose + 25.f * solo.jump;
+        const float advance =
+            24.f * solo.approach - 11.f * solo.retreat + 14.f * solo.pose + 25.f * solo.jump;
         float stageZ = mix(-11.f + 4.f * wave, -9.f, solo.turn);
         stageZ = mix(stageZ, -12.f, std::max(solo.approach, solo.pose));
         forward = mix(forward, scale * (.79f + .21f * energy) * (stageZ + advance), chorus);
@@ -120,11 +121,11 @@ struct Show : Highway {
     }
     // Choice medals float outside the face. Leaning towards one brings
     // its faceted emblem closer without moving the other target.
-    void choiceMedals() {
+    void choiceMedals(float visibility) {
         for (int side : {-1, 1}) {
             const bool love = side < 0;
             float focus = smoothstep(.04f, .93f, side * fx.gaze);
-            float opacity = fx.choice * (.86f + focus * .14f);
+            float opacity = visibility * fx.choice * (.86f + focus * .14f);
             auto hand = singerShift + palms[love ? 1 : 0];
             float span = wide ? 47.f : 23.f;
             float x = side * span + singerShift.x * (wide ? .65f : .11f);
@@ -249,8 +250,12 @@ struct Show : Highway {
             else
                 lasers(power);
         }
-        if (fx.choice > 0)
-            choiceMedals();
+        if (fx.choice > 0) {
+            // Keep the LOVE emblem distinct from the heart burst. Restore
+            // both medals in time for the scored CHOOSE beat.
+            float contact = std::max(fx.palmJoy, smoothstep(.05f, .56f, solo.reach));
+            choiceMedals(1 - .93f * contact * smoothstep(.5f, 1.45f, float(game.gate - game.beat)));
+        }
         if (fx.highFive > 0)
             highFiveBurst(std::max(0.f, beat - float(game.flash)));
         float age = beat - float(game.linkAt);
@@ -365,7 +370,7 @@ struct Show : Highway {
         float a = smoothstep(.45f, 1.f, solo.reach);
         for (int i : {0, 1}) {
             float s = i ? -1.f : 1.f;
-            if (!solo.twoHands() && s != solo.hand)
+            if (!solo.offers(i ? -1 : 1))
                 continue;
             vec3 p = singerShift + palms[i];
             Color tint = jewel(songs[solo.style].accent, i);

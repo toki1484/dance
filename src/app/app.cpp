@@ -118,7 +118,7 @@ void App::finish() {
         << " highFive=" << g.returns << " links=" << g.links << " medals=" << stage.medals()
         << " grades=" << g.counts[0] << "," << g.counts[1] << "," << g.counts[2] << "," << g.counts[3]
         << " headGrades=" << g.headCounts[0] << "," << g.headCounts[1] << "," << g.headCounts[2] << ","
-        << g.headCounts[3] << std::endl;
+        << g.headCounts[3] << " palmTaps=" << g.palm.count << std::endl;
 }
 
 void App::pause() {
@@ -262,6 +262,7 @@ void App::update() {
     if (!stage.tracked)
         g.loseTracking();
     const int manual = direction(host.headButtons());
+    stage.manualLean = manual;
     stage.lean =
         manual || (g.home && g.manualHome) ? float(manual == Game::conflict ? 0 : manual) : xr.head.mm;
     const bool displayStalled = xr.stalled();
@@ -341,7 +342,10 @@ void App::loop() {
         }
         if (host.quit)
             break;
+        const int taps = stage.game.palm.count;
         stage.make(dancer, std::chrono::duration<float>(before - start).count());
+        if (stage.game.palm.count != taps && stage.album.sound)
+            feedback.highFive(stage.game.palm.side);
         bool live = !pcOnly && xr.draw(stage, dancer, std::exchange(host.changed, false));
         if ((!live || before >= nextPreview) && !IsIconic(host.window)) {
             auto panel = host.preview(std::chrono::duration<float>(before - previousPreview).count());

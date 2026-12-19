@@ -1,5 +1,6 @@
 #pragma once
 #include "volley.hpp"
+#include "palm_hearts.hpp"
 #include "game/duet.hpp"
 #include "storage/album.hpp"
 
@@ -12,6 +13,8 @@ struct DuetView : Volley {
     int albumIndex = 0;
     bool albumOpen = false, tracked = false;
     float lean = 0;
+    int manualLean = 0;
+    vec3 tapOrigin{};
     static std::string digits(int n, int count = 2) {
         auto str = std::to_string(n);
         return std::string(std::max(0, count - int(str.size())), '0') + str;
@@ -124,6 +127,33 @@ struct DuetView : Volley {
         text.jp(U"マイ曲のメダルは選曲画面で確認", x, -47, 2.34f, lilac);
     }
 
+    void palmShow() {
+        const auto& tap = game.palm;
+        if (tap.count)
+            palmHearts(*this, tapOrigin, float(game.beat - tap.at), tap.side, maxDepth, face);
+        // A ring follows each offered hand in 3D. Leave the palm visible
+        // inside the ring and the note highway clear below it.
+        if (solo.reach < .35f || !game.palmCue().reach)
+            return;
+        for (int side : {-1, 1}) {
+            if (!solo.offers(side))
+                continue;
+            vec3 p = palms[side > 0 ? 0 : 1] + singerShift;
+            p.z = std::min(maxDepth - .9f, p.z + .75f);
+            auto space = room(p + Z * .9f);
+            float u = smoothstep(.35f, Game::PalmTap::open, solo.reach);
+            float r = std::min({6.2f - 2.f * u, space.x, space.y, 47.f - p.y, p.y - 1.f});
+            if (r < 2.f)
+                continue;
+            front.ring(p, r, .65f, rgba(0xae145d, .85f * u));
+            front.ring(p, r - .12f, .32f, rgba(white, u));
+            for (int k = 0; k < 4; ++k)
+                segment(front, p, r, .64f, k * circleRad / 4 + side * beat, .8f, rgba(love, u), 1, 10);
+            emblem(front, p - Y * (r - 1.28f), 1.2f, true, u);
+            halo(glow, p, r * 1.4f, r * 1.4f, love, .32f * u);
+        }
+    }
+
     // A fixed panel-plane rail stays readable as the viewer leans. Both
     // targets are valid; the location of the marker previews the decision.
     void headRail() {
@@ -134,14 +164,35 @@ struct DuetView : Volley {
         bool hit = g.beat - g.headAt < 1.12 && (!home || remaining > .65);
         bool fail = hit && g.headGrade == 3;
         bool cue = !hit && (home || g.gate < g.musicEnd) && remaining <= 4;
+        auto offer = g.palmCue();
+        bool highFive = offer.reach > 0 && g.beat - g.headAt > .65 && (!cue || remaining > .9);
+        bool success = g.beat - g.palm.at < 1.2 && !hit && (!cue || remaining > .9);
         int side = lean >= Game::sideMM ? 1 : lean <= -Game::sideMM ? -1 : 0;
         int route = cue && !home ? side : g.route;
         Color accent = fail ? pink : route < 0 ? love : route > 0 ? electric : lilac;
+        if (highFive || success)
+            accent = love;
         auto point = [&](float x, float dy = 0) { return vec3(x * scale, y + dy * scale, 0); };
         bool link = g.beat - g.linkAt < 2;
-        panel(0, y, 90 * scale, 10.1f * scale, fail ? pink : hit ? gold : cue ? accent : 0x7463cf);
+        panel(0, y, 90 * scale, 10.1f * scale,
+              fail              ? pink
+              : hit || success  ? gold
+              : cue || highFive ? accent
+                                : 0x7463cf);
         front.pill(point(0), 42 * scale, .77f * scale, rgba(0x726da0));
         for (int i : {-1, 0, 1}) {
+            if (highFive) {
+                if (i && offer.offers(i)) {
+                    float x = (palms[i > 0 ? 0 : 1] + singerShift).x;
+                    float goal = solo.reach < .35f ? i * 17.f : Game::PalmTap::target(i, x);
+                    auto heart = point(goal);
+                    front.pill(heart, 2 * Game::PalmTap::tolerance * scale, 6.5f * scale, rgba(love, .41f),
+                               2.3f * scale);
+                    front.heart(heart, 2.6f * scale, love);
+                    glow.halo(heart, 9 * scale, 7 * scale, love, .39f);
+                }
+                continue;
+            }
             auto mark = point(i * 18);
             bool goal = cue && (home ? i == 0 : i != 0);
             bool inside = i == 0 ? std::abs(lean) <= Game::homeMM : i == side;
@@ -173,7 +224,10 @@ struct DuetView : Volley {
         auto tag = [&](int i, const std::string& label, Color c) {
             text.label(label, i * 33 * scale, y, 2.96f * scale, c, 0, .07f);
         };
-        if (cue && !home) {
+        if (highFive) {
+            tag(-1, "HIGH", love);
+            tag(1, "FIVE", love);
+        } else if (cue && !home) {
             tag(-1, "LOVE", love);
             tag(1, "BEAT", electric);
         } else {
@@ -189,7 +243,7 @@ struct DuetView : Volley {
                 : hit || link ? gold
                               : snow);
         }
-        if (cue) {
+        if (cue && !highFive) {
             for (int i = 0; i < 4; i++)
                 front.pill(point((i - 1.5f) * 3.22f, -3.86f), 2.56f * scale, .72f * scale,
                            rgba(remaining < 4 - i ? gold : 0x555273));
@@ -197,14 +251,24 @@ struct DuetView : Volley {
         const char* left = tracked ? "LEFT" : ps5() ? "L1" : pad() ? "LB" : "Q";
         const char* right = tracked ? "RIGHT" : ps5() ? "R1" : pad() ? "RB" : "E";
         std::string hint;
-        if (hit) {
+        if (highFive) {
+            if (offer.offers(-1))
+                hint = std::string(left) + "   <   ";
+            hint += "HIGH FIVE";
+            if (offer.offers(1))
+                hint += std::string("   >   ") + right;
+        } else if (success)
+            hint = "HIGH FIVE!   x " + std::to_string(g.palm.count);
+        else if (hit) {
             const char* grades[] = {"PERFECT", "GREAT", "GOOD"};
             if (fail)
                 hint = "HEAD   FAIL    -10 HP";
             else
                 hint = std::string(g.headSide ? "HEAD   " : "BACK   ") + grades[g.headGrade] + "   " +
                        (g.headErrorMs > 0 ? "+" : "") + std::to_string(g.headErrorMs) + " ms";
-        } else if (cue && !home)
+        } else if (cue && !home && !g.sideReady && g.beat - g.palm.at < 4)
+            hint = tracked ? "CENTER   >   CHOOSE" : "RELEASE   >   CHOOSE";
+        else if (cue && !home)
             hint = std::string(left) + "  <   CHOOSE   >  " + right;
         else if (cue && home)
             hint = g.manualHome ? "RELEASE   /   CENTER" : "BACK TO CENTER";
@@ -223,7 +287,12 @@ struct DuetView : Volley {
             float yy = wide ? 52.15f : -64.f;
             float h = wide ? 2.85f : 2.37f;
             front.pill({0, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .9f));
-            text.label(hint, 0, yy, h, fail ? pink : hit || (link && !cue) ? gold : cue ? snow : accent);
+            text.label(hint, 0, yy, h,
+                       highFive                           ? love
+                       : fail                             ? pink
+                       : hit || success || (link && !cue) ? gold
+                       : cue                              ? snow
+                                                          : accent);
         }
     }
 };
