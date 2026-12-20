@@ -2,7 +2,47 @@
 #include <cassert>
 #include <limits>
 
+static void weaveDance() {
+    Game g;
+    Duet scene;
+    auto pose = [&](double beat) {
+        g.beat = beat;
+        return scene.sample(g, 0, 0, true, false, false).weave;
+    };
+    for (int song = 0; song < 10; ++song) {
+        for (int level : {0, 1}) {
+            g.start(song, level);
+            assert(pose(20).amount == 0);
+        }
+        g.start(song, 2);
+        g.notes.clear();
+        assert(pose(16).amount == 0 && pose(68).amount == 0);
+        for (const auto& target : g.weaves) {
+            // The singer demonstrates the move before the wall arrives.
+            const auto mark = pose(target.beat - .1);
+            assert(mark.amount == 1 && mark.side == target.side && mark.low == float(target.low()));
+            assert(mark.rise == float(target.step == 4));
+            // Scoring (including a miss) cannot cut the current pose short.
+            g.hp = 100;
+            g.advance(target.beat + g.headWindow() + .01);
+            auto held = pose(g.beat);
+            assert(held.amount == 1 && held.side == mark.side && held.low == mark.low);
+            auto paused = scene.sample(g, 12, 25, true, true, false).weave;
+            assert(paused.side == held.side && paused.low == held.low);
+            if (target.step == 3) {
+                auto sweep = pose(target.beat - 1);
+                assert(sweep.lead * target.side > 0 && sweep.side * target.side < 0 && sweep.low == 1);
+            }
+            if (target.step == 4)
+                assert(pose(target.beat + 1.5).amount == 0);
+        }
+        g.weaves.clear();
+        assert(pose(20).amount == 0);
+    }
+}
+
 int main() {
+    weaveDance();
     Game g;
     Duet scene;
     auto frame = [&](float time, float lean, bool paused = false) {

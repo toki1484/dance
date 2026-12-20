@@ -191,6 +191,58 @@ struct DuetView : Volley {
             front.ring(point(x), 1.25f * scale, 1.25f * scale, rgba(white));
     }
 
+    const char* sideKey(int side) const {
+        return ps5() ? (side < 0 ? "L1" : "R1") : pad() ? (side < 0 ? "LB" : "RB") : (side < 0 ? "Q" : "E");
+    }
+
+    void wallGrade(float x, float y) {
+        const char* grades[] = {"PERFECT", "GREAT", "GOOD", "FAIL"};
+        std::string score = std::string(grades[game.headGrade]) + (game.headPoints > 0 ? "   +" : "   ") +
+                            std::to_string(game.headPoints);
+        text.label(score, x, y, wide ? 3.08f : 2.64f, game.headGrade == 3 ? pink : gold);
+    }
+
+    void weaveHint(Dodge& wall, const Game::Weave& cue, bool safe, float t, float scale, float y) {
+        const float x = manualLean == Game::conflict     ? 0.f
+                        : manualLean                     ? float(manualLean)
+                        : tracked && std::isfinite(lean) ? lean
+                                                         : 0.f;
+        const float drop = duckHeld ? 25.f : manualLean || !tracked || !std::isfinite(downMM) ? 0.f : downMM;
+        wall.weave(cue, t, safe, x, drop);
+        panel(0, y, 90 * scale, 10.1f * scale, safe ? Dodge::mint : Dodge::red);
+        wall.weaveMap(cue, {-31 * scale, y, 0}, scale, safe, x, drop);
+        const bool left = cue.side < 0;
+        const auto move = cue.step == 1   ? (left ? U"頭を左へ" : U"頭を右へ")
+                          : cue.step == 2 ? (left ? U"左で頭を下げる" : U"右で頭を下げる")
+                          : cue.step == 3 ? (left ? U"下げたまま左へ" : U"下げたまま右へ")
+                                          : (left ? U"左で元の高さへ" : U"右で元の高さへ");
+        text.jp(move, 0, y + .39f * scale, 3.88f * scale, safe ? Dodge::mint : white);
+        text.label(safe ? "SAFE" : std::to_string(cue.step) + " / 4", 32 * scale, y + .32f * scale,
+                   3.62f * scale, Dodge::mint);
+        const vec3 start(-18.f * scale, y - 3.61f * scale, 0);
+        front.line(start, start + X * 56.f * scale, .66f * scale, rgba(0x464878));
+        front.line(start, start + X * 56.f * scale * t, .83f * scale, rgba(safe ? Dodge::mint : gold));
+
+        // Keep the new target visible for the full two beats. Put the last
+        // judgement in the second row, then preview the next dance step.
+        const float yy = wide ? 52.15f : -64.f;
+        front.pill({0, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .95f));
+        std::string keys = sideKey(cue.side);
+        if (cue.low())
+            keys += pad() ? "+DOWN" : " + S";
+        text.label(keys, -18.4f, yy, wide ? 2.55f : 2.16f, ice);
+        front.box({-8, yy, 0}, .35f, 3.4f, rgba(iris));
+        if (game.beat - game.headAt < .67) {
+            wallGrade(9.1f, yy);
+            return;
+        }
+        const auto next = cue.step == 1   ? U"次は頭を下げる"
+                          : cue.step == 2 ? (left ? U"次は下げたまま右へ" : U"次は下げたまま左へ")
+                          : cue.step == 3 ? U"次は元の高さへ"
+                                          : U"通り過ぎるまでキープ！";
+        text.jp(next, 9.1f, yy, wide ? 2.62f : 2.26f, snow);
+    }
+
     void dodgeHint(Dodge& wall, Game::Wall kind, bool safe, float t, float scale, float y) {
         const bool home = kind == Game::Wall::Center;
         const bool duck = kind == Game::Wall::Duck;
@@ -209,8 +261,8 @@ struct DuetView : Volley {
         text.jp(msg, 0, y + .39f * scale, 3.74f * scale, accent);
         const float yy = wide ? 52.15f : -64.f;
         if (vertical) {
-            const int step = game.difficulty == 2 ? (game.dodgeBeat() % 16) / 2 : duck ? 1 : 2;
-            const int length = 1 << game.difficulty;
+            const int step = duck ? 1 : 2;
+            const int length = game.noFail() ? 1 : 2;
             text.label(duck ? "DUCK" : "RISE", -32 * scale, y + .32f * scale, 3.62f * scale, ice);
             text.label(safe ? "SAFE" : std::to_string(step) + " / " + std::to_string(length), 32 * scale,
                        y + .32f * scale, 3.62f * scale, Dodge::mint);
@@ -218,28 +270,21 @@ struct DuetView : Volley {
             float drop = duckHeld ? 25.f : release || !tracked || !std::isfinite(downMM) ? 0.f : downMM;
             wall.heightMarker(drop, duck, safe);
             front.pill({0, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .93f));
-            const auto hint = safe && step < length ? (duck ? U"次は元の高さへ" : U"次はもう一度下げる")
+            const auto hint = safe && step < length ? U"次は元の高さへ"
                               : safe                ? U"通り過ぎるまで待ってね"
                               : duck    ? (buttons ? U"押したまま上の壁をくぐる" : U"頭を約２cm下げてくぐる")
                               : buttons ? U"離して下の壁をよける"
                                         : U"頭を元の高さに戻す";
-            if (game.beat - game.headAt < .67) {
-                const char* grades[] = {"PERFECT", "GREAT", "GOOD", "FAIL"};
-                std::string score = std::string(grades[game.headGrade]) +
-                                    (game.headPoints > 0 ? "   +" : "   ") + std::to_string(game.headPoints);
-                text.label(score, 0, yy, wide ? 3.08f : 2.64f, game.headGrade == 3 ? pink : gold);
-            } else
+            if (game.beat - game.headAt < .67)
+                wallGrade(0, yy);
+            else
                 text.jp(hint, 0, yy, wide ? 2.68f : 2.27f, accent);
         } else {
             for (int i : {-1, 1}) {
                 const char* direction = i < 0 ? ">>" : "<<";
-                const char* key = ps5()   ? (i < 0 ? "L1" : "R1")
-                                  : pad() ? (i < 0 ? "LB" : "RB")
-                                  : i < 0 ? "Q"
-                                          : "E";
                 std::string label = safe      ? "SAFE"
                                     : home    ? direction
-                                    : buttons ? key
+                                    : buttons ? sideKey(i)
                                     : i < 0   ? "LEFT"
                                               : "RIGHT";
                 text.label(label, i * 32 * scale, y + .32f * scale, 3.71f * scale, Dodge::mint);
@@ -257,8 +302,9 @@ struct DuetView : Volley {
         const bool home = g.home != 0;
         const float remaining = float(g.dodgeBeat() - g.beat);
         const auto kind = g.dodgeKind();
-        const bool vertical = kind == Game::Wall::Duck || kind == Game::Wall::Rise;
-        const float duration = vertical && g.difficulty == 2 ? 2.f : 4.f;
+        const bool vertical =
+            kind == Game::Wall::Duck || kind == Game::Wall::Rise || kind == Game::Wall::Weave;
+        const float duration = kind == Game::Wall::Weave ? 2.f : 4.f;
         bool hit = g.beat - g.headAt < 1.12 && (!g.dodgeBeat() || remaining > (vertical ? 2.f : .65f));
         bool fail = hit && g.headGrade == 3;
         bool cue = !hit && g.dodgeBeat() && remaining <= duration;
@@ -277,6 +323,10 @@ struct DuetView : Volley {
             const bool invite = highFive || success;
             const int selected = g.dodgeRoute(lean, tracked, manualLean, downMM, duckHeld);
             float progress = clamp(1 - remaining / duration, 0.f, 1.f);
+            if (const auto* step = g.weave()) {
+                weaveHint(dodge, *step, selected != 0, progress, scale, y);
+                return;
+            }
             dodge.approach(kind, progress, invite, selected);
             if (!invite) {
                 dodgeHint(dodge, kind, selected != 0, progress, scale, y);
@@ -370,8 +420,8 @@ struct DuetView : Volley {
                 : hit || link ? gold
                               : snow);
         }
-        const char* left = tracked ? "LEFT" : ps5() ? "L1" : pad() ? "LB" : "Q";
-        const char* right = tracked ? "RIGHT" : ps5() ? "R1" : pad() ? "RB" : "E";
+        const char* left = tracked ? "LEFT" : sideKey(-1);
+        const char* right = tracked ? "RIGHT" : sideKey(1);
         std::string hint;
         if (caught)
             hint = "THANK YOU!";
@@ -423,6 +473,7 @@ struct DuetView : Volley {
                        : hit || success || (link && !cue) ? gold
                        : cue                              ? snow
                                                           : accent);
-        }
+        } else if (!wide)
+            text.label(difficulties[g.difficulty], 0, -64, 2.3f, lilac);
     }
 };

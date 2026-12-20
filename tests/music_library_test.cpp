@@ -126,15 +126,20 @@ static void checkTrack() {
                 if (next > beat)
                     break;
                 const auto wall = g.dodgeKind();
+                float down = wall == Game::Wall::Duck ? 18.f : 0.f;
                 if (wall == Game::Wall::Side) {
                     assert(next == 12 + 16 * gates);
                     lean = gates % 2 ? 18.f : -18.f;
                     ++gates;
+                } else if (const auto* move = g.weave()) {
+                    assert(level == 2 && wall == Game::Wall::Weave);
+                    lean = move->side * 18.f;
+                    down = move->low() ? 18.f : 0.f;
                 } else
                     lean = 0;
-                g.tick(next, lean, true, 0, wall == Game::Wall::Duck ? 18.f : 0.f);
+                g.tick(next, lean, true, 0, down);
                 assert(g.headGrade == 0 && g.lastWall == wall && g.dodgeBeat() != next);
-                assert(g.bonus == gates && g.returns == gates - int(lean != 0));
+                assert(g.bonus == gates && g.returns == gates - int(wall == Game::Wall::Side));
             }
             g.tick(beat, lean);
         };
@@ -150,12 +155,12 @@ static void checkTrack() {
         advance(g.musicEnd);
         int total = int(g.notes.size());
         assert(!g.over() && gates == 12 && total >= 10 && g.hp == 100 && g.counts[0] == total);
-        const int ducks = level == 2 ? 12 : 6, rises = level ? ducks : 0;
-        assert(g.ducksCleared == ducks && g.rises == rises);
-        const int walls = 2 * gates + ducks + rises;
+        const int ducks = level == 2 ? 0 : 6, rises = level == 1 ? 6 : 0, weaves = level == 2 ? 24 : 0;
+        assert(g.ducksCleared == ducks && g.rises == rises && g.weavesCleared == weaves);
+        const int walls = 2 * gates + ducks + rises + weaves;
         assert(g.returns == gates && g.headCounts[0] == walls && g.combo == total + walls);
         assert(g.links > 0 && g.links <= gates);
-        assert(g.score == total * 1000 + gates * 2000 + (ducks + rises) * 500 + g.links * 1000);
+        assert(g.score == total * 1000 + gates * 2000 + (ducks + rises + weaves) * 500 + g.links * 1000);
         g.tick(g.finishBeat, 0);
         assert(g.over() && library.best(level) == 0);
         library.records[track.key][level] = g.score;

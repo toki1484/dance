@@ -32,14 +32,14 @@ static void timing(int id, int ms, int grade) {
 }
 
 static void vertical() {
-    for (int level : {0, 1, 2}) {
+    for (int level : {0, 1}) {
         for (int delay : {0, 45, 46, 90, 91, 130, 131}) {
             Game g;
             g.start(2, level);
             g.notes.clear();
             g.tick(12, -20);
             g.tick(16, 0);
-            const int first = level == 0 ? 22 : level == 1 ? 20 : 18;
+            const int first = level == 0 ? 22 : 20;
             assert(g.dodgeBeat() == first && g.dodgeKind() == Game::Wall::Duck);
             assert(!g.dodgeRoute(25, true, 0, Game::duckMM - .01f));
             assert(!g.dodgeRoute(25, false, 0, 25));
@@ -51,10 +51,10 @@ static void vertical() {
             const int points[] = {500, 300, 150, -500};
             assert(g.score == 2000 + points[grade] && g.route == -1 && g.bonus == 1 && g.returns == 1);
             if (grade == 3 || !level) {
-                assert(!g.rise && g.dodgeBeat() == (level == 2 ? 22 : 28));
+                assert(!g.rise && g.dodgeBeat() == 28);
                 continue;
             }
-            const int at = level == 2 ? 20 : 24;
+            constexpr int at = 24;
             assert(g.dodgeBeat() == at && g.dodgeKind() == Game::Wall::Rise);
             assert(!g.dodgeRoute(0, true, 0, Game::uprightMM + .01f));
             assert(!g.dodgeRoute(0, false, 0));
@@ -64,44 +64,127 @@ static void vertical() {
         }
     }
     Game g;
-    g.start(0, 2);
+    g.start(0, 1);
     g.notes.clear();
-    g.tick(17, 0);
-    g.tick(17.88, 0, true, 0, 23);
-    g.tick(18, 0, true, 0, 24);
-    assert(g.ducksCleared == 1 && g.rise == 20 && !g.manualRise);
-    g.tick(20, 0, false);
-    assert(!g.rise && !g.rises && g.dodgeBeat() == 22);
-    g.tick(22, 0, true, 0, 23);
-    g.tick(24.5, 0, true, 0, 23);
-    assert(!g.rises && g.ducksCleared == 2 && g.headGrade == 3 && g.dodgeBeat() == 28);
-    g.start(0, 2);
-    g.notes.clear();
-    g.tick(17, 0);
-    g.hp = 10;
-    g.tick(25, 0);
-    assert(g.failed() && g.lastWall == Game::Wall::Duck && g.beat < 19);
+    g.tick(19.88, 0, true, 0, 23);
+    g.tick(20, 0, true, 0, 24);
+    assert(g.ducksCleared == 1 && g.rise == 24 && !g.manualRise);
+    g.tick(24, 0, false);
+    assert(!g.rise && !g.rises && g.dodgeBeat() == 28);
+    g.tick(36, 0, true, 0, 23);
+    g.tick(40.5, 0, true, 0, 23);
+    assert(!g.rises && g.ducksCleared == 2 && g.headGrade == 3 && g.dodgeBeat() == 44);
     g.start(0, 0);
     g.notes.clear();
     g.hp = 0;
     g.tick(99, 0);
     assert(!g.failed() && g.headCounts[3] == 9);
+}
+
+static void weaveTiming() {
+    constexpr int points[] = {500, 300, 150, -500};
+    const auto bad = std::numeric_limits<float>::quiet_NaN();
+    for (int id : {0, 9}) {
+        for (int delay : {0, 45, 46, 90, 91, 130, 131}) {
+            Game g;
+            g.start(id, 2);
+            g.notes.clear();
+            assert(g.ducks.empty() && g.weaves.size() == 12 && !g.weave());
+            g.tick(12, -19);
+            g.tick(16, 0);
+            const int grade = delay <= 45 ? 0 : delay <= 90 ? 1 : delay <= 130 ? 2 : 3;
+            for (int i = 0; i < 4; ++i) {
+                const int at = 18 + 2 * i;
+                const int side = (id + i / 2) % 2 ? 1 : -1;
+                const bool low = i == 1 || i == 2;
+                const auto* move = g.weave();
+                assert(g.dodgeKind() == Game::Wall::Weave && g.dodgeBeat() == at);
+                assert(move && move->beat == at && move->step == i + 1);
+                assert(move->side == side && move->low() == low);
+                const float x = side * Game::sideMM;
+                const float down = low ? Game::duckMM : Game::uprightMM;
+                assert(g.dodgeRoute(x, true, 0, down) == side);
+                assert(!g.dodgeRoute(-x, true, 0, down));
+                assert(!g.dodgeRoute(x - side * .01f, true, 0, down));
+                assert(!g.dodgeRoute(x, true, 0, down + (low ? -.01f : .01f)));
+                assert(!g.dodgeRoute(x, false, 0, down));
+                assert(!g.dodgeRoute(x, true, Game::conflict, down, low));
+                assert(!g.dodgeRoute(bad, true, 0, down));
+                assert(!g.dodgeRoute(x, true, 0, bad));
+                assert(g.dodgeRoute(x, true, 0, 0, low) == side);
+                g.tick(at + delay * g.tempo() / 60000., x, true, 0, down);
+                g.headBeat(x, true, 0, down); // a second sample cannot score again
+                assert(g.lastWall == Game::Wall::Weave && g.headGrade == grade);
+                assert(g.score == 2000 + (i + 1) * points[grade]);
+                assert(g.combo == (grade == 3 ? 0 : i + 3));
+                assert(g.weavesCleared == (grade == 3 ? 0 : i + 1) && g.live.total == i + 3);
+                assert(g.dodgesCleared() == 2 + g.weavesCleared);
+                assert(g.route == -1 && g.bonus == 1 && g.returns == 1 && !g.home && !g.rise);
+            }
+            assert(!g.weave() && g.dodgeBeat() == 28 && g.hp == (grade == 3 ? 60 : 100));
+        }
+    }
+}
+
+static void weaveRecovery() {
+    Game g;
+    g.start(0, 2);
+    g.notes.clear();
+    g.tick(12, 18);
+    g.tick(16, 0);
+    auto stalled = g;
+    stalled.tick(37, 0);
+    // All four steps survive earlier misses, including a missed route selection.
+    assert(stalled.headCounts[3] == 7 && stalled.hp == 30 && stalled.dodgeBeat() == 38);
+    stalled = g;
+    stalled.hp = 10;
+    stalled.tick(25, 0);
+    assert(stalled.failed() && stalled.lastWall == Game::Wall::Weave && stalled.beat < 19);
+
+    g.tick(17.9, -20);
+    g.tick(18.1, -20);
+    assert(g.headGrade == 0 && g.headErrorMs == 0);
+    g.tick(19.9, -20, true, 0, 20);
+    g.loseTracking();
+    g.tick(20.1, -20, true, 0, 20);
+    assert(g.headGrade == 1 && g.headErrorMs == 56);
+    g.tick(22, -20, true, 0, 20); // ducked on the wrong side
+    g.tick(24, 20);
+    assert(g.weavesCleared == 3 && g.headCounts[3] == 1 && g.hp == 91 && g.combo == 1);
+    assert(g.score == 2800 && g.dodgeBeat() == 28);
+
+    // Imported music keeps or skips complete groups, including at the end.
     g.start(0, 2);
     g.localBpm = 130;
+    g.localStyle = 9;
     g.highlights.assign(100, 1.f);
     g.prepareGates();
-    assert(g.ducks.empty());
+    assert(g.weaves.empty());
     g.musicEnd = 24.25;
     g.highlights.clear();
     g.prepareGates();
-    assert(g.ducks.empty());
+    assert(g.weaves.empty());
     g.musicEnd = 24.5;
     g.prepareGates();
-    assert(g.ducks.size() == 2 && g.ducks[0] == 18 && g.ducks[1] == 22);
+    assert(g.weaves.size() == 4 && g.weaves.front().beat == 18 && g.weaves.back().beat == 24);
+    assert(g.weaves.front().side == 1 && g.weaves.back().side == -1);
+    g.highlights.assign(24, 0);
+    g.highlights[22 - 4] = .7f;
+    g.prepareGates();
+    assert(g.weaves.empty());
+    // A skipped group must not consume the change in leading side.
+    g.musicEnd = 56.5;
+    g.highlights.assign(60, 0);
+    g.highlights[36 - 4] = .7f;
+    g.prepareGates();
+    assert(g.weaves.size() == 8 && g.weaves[0].beat == 18 && g.weaves[4].beat == 50);
+    assert(g.weaves[4].side == -g.weaves[0].side);
 }
 
 int main() {
     vertical();
+    weaveTiming();
+    weaveRecovery();
     for (int id = 0; id < 10; ++id) {
         timing(id, 0, 0);
         timing(id, 45, 0);

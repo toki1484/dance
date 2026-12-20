@@ -11,6 +11,30 @@ class Duet {
         return u * u * (3 - 2 * u);
     }
 
+    // Sample the chart, including already judged steps. A late input or a
+    // miss must never reset the dance or change the direction of the cue.
+    static Reaction::Weave weaveAt(const Game& g) {
+        auto first = std::lower_bound(g.weaves.begin(), g.weaves.end(), g.beat - 1.5,
+                                      [](const Game::Weave& w, double b) { return w.beat < b; });
+        if (first == g.weaves.end() || first->beat - g.beat > 2)
+            return {};
+        // Groups contain four marks. Round back to the opening even
+        // between steps, without relying on the current scoring cursor.
+        first -= (first - g.weaves.begin()) % 4;
+        if (g.weaves.end() - first < 4)
+            return {};
+        auto into = [&](int step, double lead, double duration) {
+            return ramp((g.beat - first[step].beat + lead) / duration);
+        };
+        Reaction::Weave w;
+        w.amount = into(0, 1.72, 1.39) * (1 - into(3, -.42, 1.08));
+        w.side = first[0].side * (1 - 2 * into(2, 1.52, 1.34));
+        w.lead = first[0].side * (1 - 2 * into(2, 1.65, .92));
+        w.rise = into(3, 1.44, 1.23);
+        w.low = into(1, 1.5, 1.32) * (1 - w.rise);
+        return w;
+    }
+
   public:
     Reaction sample(const Game& g, float time, float lean, bool playing, bool paused, bool result) {
         float dt = previous >= 0 ? std::clamp(time - previous, 0.f, .2f) : .2f;
@@ -49,6 +73,7 @@ class Duet {
         r.chorus = g.chorusAt(g.beat);
         r.variant = g.variant;
         r.solo = g.soloAt(g.beat);
+        r.weave = weaveAt(g);
         r.previousRoute = g.previousRoute;
         r.routeMix = ramp((g.beat - g.chosenAt) / .7);
         if (g.gate < g.musicEnd)

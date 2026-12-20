@@ -205,8 +205,6 @@ struct Stage : DuetView {
             }
             title(word, xx, yy, h, c, white, .17f);
         }
-        if (!wide && !g.route && g.gate >= g.musicEnd)
-            text.label(difficulties[g.difficulty], 0, -64, 2.3f, lilac);
     }
 
     void importHint(float x, float y, float h) {
@@ -419,8 +417,7 @@ struct Stage : DuetView {
         auto& g = game;
         title(g.failed() ? "TRY AGAIN" : "STAGE CLEAR", x, y + 10, 4.4f, g.failed() ? pink : ice, snow);
         text.label(std::to_string(g.score) + " pts", x, y + 3.4f, 4.65f, snow);
-        text.label("MAX COMBO " + std::to_string(g.best) + "    DODGE " +
-                       std::to_string(g.bonus + g.returns + g.ducksCleared + g.rises),
+        text.label("MAX COMBO " + std::to_string(g.best) + "    DODGE " + std::to_string(g.dodgesCleared()),
                    x, y - 2, 2.06f, lilac);
         const char* label[] = {"Perfect", "Great", "Good", "Fail"};
         for (int i = 0; i < 4; i++) {
@@ -487,7 +484,8 @@ struct Stage : DuetView {
             text.label(ms[i], 0, y, 2.65f, snow);
             text.label(points[i], 17, y, 2.65f, i == 3 ? pink : lilac);
         }
-        text.jp(U"EASY は HP 0 でも続行", 0, -7.9f, 2.25f, lime);
+        text.jp(game.difficulty == 2 ? U"HARD　頭を下げたまま左右へ" : U"EASY は HP 0 でも続行", 0, -7.9f,
+                2.25f, lime);
         text.jp(U"赤い壁をよけて緑へ　頭を左右に約２cm", 0, -12.6f, 2.34f, ice);
         text.jp(ps5()   ? U"L1 / R1 で代用　中央で離す"
                 : pad() ? U"LB / RB で代用　中央で離す"

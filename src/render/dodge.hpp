@@ -124,6 +124,39 @@ struct Dodge {
         }
     }
 
+    // One tall wall, one half-height wall. The only open corner matches
+    // the green square on the head display, in the viewer's coordinates.
+    void weave(const Game::Weave& cue, float t, bool safe, float lean, float drop) {
+        const float wing = cue.side * span();
+        const float mid = c.wide ? 26.f : 21.f;
+        const float dy = cue.low() ? -1.f : 1.f;
+        wall(-10.f * wing, -29.f * wing, mid, 17.7f, t, 1.f);
+        wall(10.f * wing, 29.f * wing, mid - dy * mix(19.f, 9.5f, t), 8.2f, t, 1.f);
+
+        // Show the axis that still needs to change. If both are wrong,
+        // use a diagonal so a missed beat never hides the next move.
+        const bool across = lean * cue.side >= Game::sideMM;
+        const bool level = cue.low() ? drop >= Game::duckMM : drop <= Game::uprightMM;
+        vec3 dir(cue.side, 0, 0);
+        if (!level)
+            dir = normalize(vec3(across ? 0 : cue.side, dy, 0));
+        arrow({26.2f * wing, mid + dy * 9.5f, nearZ}, dir, safe);
+    }
+
+    // A fixed map remains readable even when a raised hand passes the
+    // opening. The face tracks both axes continuously between the corners.
+    void weaveMap(const Game::Weave& cue, vec3 p, float scale, bool safe, float lean, float drop) {
+        auto& b = c.front;
+        auto point = [&](float x, float y) { return p + vec3(x * 6.4f, y * 2.27f, 0) * scale; };
+        for (int x : {-1, 1})
+            for (int y : {-1, 1}) {
+                const bool target = x == cue.side && (y < 0) == cue.low();
+                b.pill(point(x, y), 8.f * scale, 3.96f * scale, rgba(target ? mint : 0x593353), 1.1f * scale);
+            }
+        auto cursor = point(clamp(lean / 22.f, -1.f, 1.f), 1 - 2 * clamp(drop / 25.f, 0.f, 1.f));
+        face(b, cursor, .55f * scale, safe);
+    }
+
     void approach(Game::Wall kind, float t, bool invite, int selected) {
         const float opacity = invite ? .28f : 1.f;
         for (int side : {-1, 1}) {

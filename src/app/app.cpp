@@ -152,8 +152,8 @@ void App::playInput() {
     const bool sfx = stage.album.sound;
     const int wall = g.dodgeBeat();
     const bool approaching = wall && g.seconds(wall - g.beat) > .35;
-    const int choices = g.bonus, returns = g.returns, links = g.links, catches = g.palm.catches;
-    const int ducks = g.ducksCleared, rises = g.rises;
+    const int choices = g.bonus, links = g.links, catches = g.palm.catches;
+    const int dodges = g.dodgesCleared();
     auto advance = [&](double age) { advanceButtons(g, (seconds - age) * g.tempo() / 60, heldHeads); };
     for (size_t i = 0; i < host.presses.size(); ++i) {
         const auto& event = host.presses[i];
@@ -234,7 +234,7 @@ void App::playInput() {
                 feedback.catchHeart();
             if (g.bonus != choices)
                 feedback.choose(g.route);
-            if (g.returns != returns || g.ducksCleared != ducks || g.rises != rises)
+            if (g.dodgesCleared() - g.bonus != dodges - choices)
                 feedback.highFive(g.route);
             if (g.links != links)
                 feedback.link(g.route);

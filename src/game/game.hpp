@@ -259,19 +259,29 @@ struct Game {
     bool starClear() const {
         return over() && !failed() && live.total && 10LL * live.successes >= 9LL * live.total;
     }
-    enum class Wall { Side, Center, Duck, Rise };
+    enum class Wall { Side, Center, Duck, Rise, Weave };
     Wall lastWall = Wall::Side;
+    // The four corners of a U in viewer space, one pose every two beats.
+    // Keep the complete phrase for the dancer even if a target was missed.
+    struct Weave {
+        int beat, side, step;
+        bool low() const { return step == 2 || step == 3; }
+    };
+    std::vector<Weave> weaves;
+    size_t nextWeave = 0;
+    int weavesCleared = 0;
     std::vector<int> ducks;
     size_t nextDuck = 0;
     int rise = 0, ducksCleared = 0, rises = 0;
     bool manualRise = false;
     static constexpr float duckMM = 18, uprightMM = 7;
-    int riseDelay() const { return difficulty == 2 ? 2 : 4; }
 
     // Use the rest between lateral pairs. Keep each group complete and
     // leave the refrain and optional hand interactions to the singer.
     void prepareGates() {
         gate = std::clamp(int(musicEnd - 4.5), 6, 12);
+        weaves.clear();
+        nextWeave = 0;
         ducks.clear();
         nextDuck = 0;
         for (int bar = 16; bar + (difficulty ? 8 : 6) <= musicEnd - .5; bar += 16) {
@@ -285,9 +295,15 @@ struct Game {
                 }
             if (!clear)
                 continue;
-            ducks.push_back(first);
-            if (difficulty == 2)
-                ducks.push_back(first + 4);
+            if (difficulty == 2) {
+                // Mirror each playable phrase, even when an imported
+                // chorus has displaced the intervening group.
+                const int song = localBpm > 0 ? localStyle : id;
+                const int start = (song + weaves.size() / 4) % 2 ? 1 : -1;
+                for (int i = 0; i < 4; ++i)
+                    weaves.push_back({first + 2 * i, i < 2 ? start : -start, i + 1});
+            } else
+                ducks.push_back(first);
         }
     }
     int home = 0, returns = 0, headPoints = 0, headSide = 0;
@@ -297,6 +313,7 @@ struct Game {
     bool approachManual = false;
     static constexpr int conflict = 1; // Both manual directions held. Never count as center.
     int headGrade = -1, headCounts[4]{}, headErrorMs = 0;
+    int dodgesCleared() const { return bonus + returns + ducksCleared + rises + weavesCleared; }
     double headAt = -10;
     static int timingGrade(double error) {
         return error <= .045001 ? 0 : error <= .090001 ? 1 : error <= hitWindow ? 2 : 3;
@@ -491,12 +508,16 @@ struct Game {
         award(headGrade, headPoints);
         const bool success = headGrade < 3;
         switch (lastWall) {
+        case Wall::Weave:
+            ++nextWeave;
+            weavesCleared += success;
+            return;
         case Wall::Duck:
             ++nextDuck;
             if (success) {
                 ++ducksCleared;
                 if (difficulty) {
-                    rise = at + riseDelay();
+                    rise = at + 4;
                     manualRise = manual;
                 }
             }
@@ -536,9 +557,17 @@ struct Game {
     int duckBeat() const {
         return nextDuck < ducks.size() && ducks[nextDuck] < musicEnd ? ducks[nextDuck] : 0;
     }
+    const Weave* weave() const {
+        if (home || rise || nextWeave >= weaves.size())
+            return nullptr;
+        const auto& cue = weaves[nextWeave];
+        return cue.beat < gate && cue.beat < musicEnd ? &cue : nullptr;
+    }
     int dodgeBeat() const {
         if (home || rise)
             return home ? home : rise;
+        if (auto cue = weave())
+            return cue->beat;
         const int duck = duckBeat();
         if (duck && duck < gate)
             return duck;
@@ -549,12 +578,26 @@ struct Game {
             return Wall::Center;
         if (rise)
             return Wall::Rise;
+        if (weave())
+            return Wall::Weave;
         return duckBeat() && duckBeat() < gate ? Wall::Duck : Wall::Side;
     }
     // A nonzero value means the head is safe. Only a lateral wall selects a route.
     int dodgeRoute(float lean, bool tracked, int manual, float downMM = 0, bool duck = false) const {
         if (manual == conflict)
             return 0;
+        if (auto cue = weave()) {
+            // A held shoulder/key supplies the whole pose, just as it
+            // does between button timestamps without a fresh XR sample.
+            if (manual)
+                return float(manual) * cue->side >= sideMM && duck == cue->low() ? cue->side : 0;
+            if (!tracked || !std::isfinite(lean) || lean * cue->side < sideMM)
+                return 0;
+            const bool height =
+                duck ? cue->low()
+                     : std::isfinite(downMM) && (cue->low() ? downMM >= duckMM : downMM <= uprightMM);
+            return height ? cue->side : 0;
+        }
         if (dodgeKind() == Wall::Duck)
             return duck || (tracked && std::isfinite(downMM) && downMM >= duckMM);
         if (rise)
@@ -635,6 +678,12 @@ struct Game {
             due.push_back({rise + grace, nullptr});
         for (size_t i = nextDuck; i < ducks.size() && ducks[i] < musicEnd && target > ducks[i] + grace; ++i)
             due.push_back({ducks[i] + grace, nullptr});
+        for (size_t i = nextWeave; i < weaves.size(); ++i) {
+            const int at = weaves[i].beat;
+            if (at >= musicEnd || target <= at + grace)
+                break;
+            due.push_back({at + grace, nullptr});
+        }
         if (home && target > home + grace)
             due.push_back({home + grace, nullptr});
         for (int at = gate; at < musicEnd && target > at + grace; at += 16)

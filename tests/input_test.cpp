@@ -50,28 +50,58 @@ int main() {
     assert(headDuck(held) && index == 2);
     assert(!headDuck(headChord(handoff, ++index, held)));
 
-    Game hard;
-    hard.start(0, 2);
-    hard.notes.clear();
-    hard.tick(17, 0);
-    assert(hard.dodgeKind() == Game::Wall::Duck && hard.dodgeBeat() == 18);
     for (bool pad : {false, true}) {
         const auto down = dualsense::headBit('S', pad);
-        auto g = hard;
-        advanceButtons(g, 18.6, down);
-        assert(g.manualRise && g.ducksCleared == 1 && g.headAt == 18);
-        advanceButtons(g, 20.6, 0);
-        assert(g.rises == 1 && g.headAt == 20);
-        advanceButtons(g, 22.6, down);
+        const auto left = dualsense::headBit('Q', pad);
+        const auto right = dualsense::headBit('E', pad);
+        Game normal;
+        normal.start(0, 1);
+        normal.notes.clear();
+        normal.advance(17);
+        auto g = normal;
+        advanceButtons(g, 20.6, down);
+        assert(g.manualRise && g.ducksCleared == 1 && g.headAt == 20);
         advanceButtons(g, 24.6, 0);
-        assert(g.rises == 2 && g.ducksCleared == 2 && g.headCounts[0] == 4 && g.score == 2000);
-        g = hard;
-        advanceButtons(g, 22.6, down);
-        assert(g.ducksCleared == 2 && g.rises == 0 && g.headCounts[3] == 2);
-        g = hard;
-        g.tick(18, 0, true, 0, Game::duckMM);
-        advanceButtons(g, 20.6, 0);
+        assert(g.rises == 1 && g.headAt == 24);
+        g = normal;
+        advanceButtons(g, 24.6, down);
+        assert(g.ducksCleared == 1 && g.rises == 0 && g.headCounts[3] == 2);
+        g = normal;
+        g.tick(20, 0, true, 0, Game::duckMM);
+        advanceButtons(g, 24.6, 0);
         assert(g.ducksCleared == 1 && !g.rises && !g.manualRise);
+
+        Game hard;
+        hard.start(0, 2);
+        hard.notes.clear();
+        hard.tick(12, 20);
+        hard.tick(16, 0);
+        assert(hard.dodgeKind() == Game::Wall::Weave && hard.dodgeBeat() == 18);
+        g = hard;
+        advanceButtons(g, 18.6, left);
+        advanceButtons(g, 20.6, left | down);
+        advanceButtons(g, 22.6, right | down);
+        advanceButtons(g, 24.6, right);
+        assert(g.weavesCleared == 4 && g.headCounts[0] == 6 && g.score == 4000);
+        assert(g.route == 1 && g.bonus == 1 && g.returns == 1);
+        // Holding one position through a stall can satisfy only one corner.
+        for (unsigned keys : {left, left | down, right | down, right}) {
+            g = hard;
+            advanceButtons(g, 24.6, keys);
+            assert(g.weavesCleared == 1 && g.headCounts[3] == 3 && g.dodgeBeat() == 28);
+        }
+        for (unsigned keys : {down, left | right, left | right | down}) {
+            g = hard;
+            advanceButtons(g, 24.6, keys);
+            assert(!g.weavesCleared && g.headCounts[3] == 4 && !g.score);
+        }
+        // Manual direction takes precedence over both axes of a live pose.
+        g = hard;
+        g.tick(18, 20, true, -25, 25);
+        g.tick(20, 20, true, -25, 0, true);
+        g.tick(22, -20, true, 25, 0, true);
+        g.tick(24, -20, true, 25, 25);
+        assert(g.weavesCleared == 4 && g.headCounts[0] == 6);
     }
     Game tracked;
     tracked.tick(12, -18);
