@@ -99,6 +99,18 @@ int main() {
         int tail = offset + i < heart.size() ? heart[offset + i] : 0;
         assert(std::abs(caught[i] + tail) < 4096);
     }
-    assert(bytes < 1152 * 1024);
+    const auto& wind = cues.dodge();
+    add(wind, .25);
+    assert(&wind == &cues.dodge() && wind.size() == orbitfx::rate / 2);
+    assert(std::all_of(wind.begin(), wind.end(), [](int16_t x) { return std::abs(int(x)) < 3600; }));
+    // Both channels swell towards the approaching wall without urging a turn.
+    for (int side : {0, 1}) {
+        double attack = 0;
+        for (size_t i = side; i < wind.size() / 2; i += 2)
+            attack += double(wind[i]) * wind[i];
+        assert(power(wind, side) > 4 * attack && attack > 0);
+        assert(power(wind, side) < 1.2 * power(wind, 1 - side));
+    }
+    assert(bytes < 1200 * 1024);
     std::cout << "Stereo feedback cues: " << bytes << " bytes of PCM\n";
 }

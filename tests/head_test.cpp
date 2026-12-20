@@ -32,36 +32,34 @@ static void timing(int id, int ms, int grade) {
 }
 
 int main() {
-    for (int id = 0; id < 10; ++id)
-        for (int sign : {1, -1}) {
-            timing(id, 0, 0);
-            timing(id, sign * 45, 0);
-            timing(id, sign * 46, 1);
-            timing(id, sign * 90, 1);
-            timing(id, sign * 91, 2);
-            timing(id, sign * 130, 2);
-            timing(id, sign * 131, 3);
-        }
+    for (int id = 0; id < 10; ++id) {
+        timing(id, 0, 0);
+        timing(id, 45, 0);
+        timing(id, 46, 1);
+        timing(id, 90, 1);
+        timing(id, 91, 2);
+        timing(id, 130, 2);
+        timing(id, 131, 3);
+    }
 
     Game g;
-    // Holding or jittering over the edge early cannot score on the beat.
-    g.tick(11, -24);
-    g.tick(11.9, -17);
-    g.tick(12, -19);
-    assert(!g.bonus && !g.home);
-    g.tick(12, 0);
+    // Move early, change openings, then stay put. Only passage counts.
+    g.tick(11, 24);
+    g.tick(11.9, -19);
+    assert(!g.bonus && !g.home && !g.score);
+    g.tick(12, -18);
     g.tick(12, -18);
     assert(g.score == 1500 && g.headSide == -1);
     g.tick(15, 0);
     g.tick(16, 0);
-    assert(!g.returns);
-    g.tick(17, 0);
-    assert(g.hp == 90 && !g.combo && g.score == 1000 && g.headPoints == -500);
+    assert(g.returns == 1 && g.score == 2000);
+    // Returning to safety too briefly is still a collision.
     g.tick(28, 18);
-    g.tick(31, 0);
-    g.tick(31.5, 19);
-    g.tick(32, 0);
-    assert(g.returns == 1 && g.bonus == 2 && g.route == 1 && g.score == 3000);
+    g.tick(31.9, 0);
+    g.tick(32, 8);
+    g.tick(33, 0);
+    assert(g.hp == 90 && !g.combo && g.score == 3000 && g.headPoints == -500 && g.lastDodgeHome);
+    g.tick(43.95, -23);
     g.tick(44, std::numeric_limits<float>::quiet_NaN());
     assert(g.bonus == 2);
     g.tick(44, 18);
@@ -78,10 +76,26 @@ int main() {
     g.tick(75, 0, false, 25);
     g.tick(76, 0, false, 25);
     g.tick(77, 0, false);
-    assert(g.bonus == 4 && !g.home && g.headGrade == 3);
-    g.tick(92, 0, false, 25);
-    g.tick(96, 0, false);
+    g.tick(80, 0, false);
     assert(g.bonus == 5 && g.returns == 3);
+    g.tick(91.95, 25);
+    g.tick(92, 0);
+    g.tick(93, 0);
+    assert(g.bonus == 5 && !g.home && g.headGrade == 3 && !g.lastDodgeHome);
+
+    for (bool keys : {false, true}) {
+        Game slow;
+        double delta = slow.tempo() * .1 / 60;
+        for (int sign : {-1, 1})
+            slow.tick(12 + sign * delta, 21, !keys, keys ? 25 : 0);
+        for (int sign : {-1, 1})
+            slow.tick(16 + sign * delta, 0, !keys, 0);
+        assert(slow.headCounts[0] == 2 && slow.score == 2000);
+        slow.tick(28 - delta, 21);
+        slow.loseTracking();
+        slow.tick(28 + delta, 21);
+        assert(slow.headGrade == 2);
+    }
     g.start(0);
     assert(!g.bonus && !g.returns && g.gate == 12 && !g.home && g.headGrade == -1);
     g.musicEnd = 14;

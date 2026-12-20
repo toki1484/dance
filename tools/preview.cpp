@@ -163,6 +163,30 @@ void gameplayStereo(mn1::Target& target, GLuint array, Stage& stage, Avatar& dan
         }
     }
     check(flight[0] < 0 && flight[1] > 0, "Note did not travel through the panel");
+    // Isolate the front of a real approaching wall in the same scene.
+    // Its mark must cross the glass, while the head cursor stays near.
+    for (int i = 0; i < 2; ++i) {
+        g.start(0, 0);
+        g.notes = {{14, 0}};
+        const float t = i ? .96875f : .25f;
+        g.tick(8 + 4 * t, 0);
+        stage.make(dancer, 0);
+        const float nearZ = std::min(stage.maxDepth - 1, 21.f);
+        const vec3 p(0, 9 - 2 * t, mix(-65.f, nearZ, t));
+        auto scene = capture(dancer);
+        for (auto& v : stage.front.vertices)
+            if (std::abs(v.p.z - p.z) < .001f)
+                v.color = vec4(1.f - vec3(v.color), v.color.a);
+        auto inverted = capture(dancer);
+        const float delta = measure(i ? "Near wall" : "Distant wall", scene, inverted, p, {4, 3});
+        check(i ? delta > 1.5f : delta < -4.f, "Wall did not cross the glass");
+        for (auto& v : stage.front.vertices)
+            if (std::abs(v.p.z - nearZ) < .001f)
+                v.color = vec4(1.f - vec3(v.color), v.color.a);
+        auto cursor = capture(dancer);
+        check(measure("Head marker", inverted, cursor, {0, -4.8f, nearZ}, {3, 3}) > delta,
+              "Head marker behind incoming wall");
+    }
     g.start(0);
 }
 
@@ -194,6 +218,28 @@ void highwayBounds() {
                         float x = (350 * std::abs(p.x) + 64 * p.z) / (350 - p.z);
                         check(x <= h.half() + .001f, "Highway crosses stereo side window");
                         check(p.z <= (p.y + 68.04f) * .46631f + .001f, "Highway clipped by stand");
+                    }
+            }
+}
+
+// Include the walls' back edges: an off-centre eye projects negative
+// depths in the opposite direction from the near cursor.
+void dodgeBounds() {
+    for (bool wide : {false, true})
+        for (bool home : {false, true})
+            for (int i = 0; i <= 64; ++i) {
+                Concert c;
+                c.wide = wide;
+                c.pulse = i % 2;
+                Dodge d{c, 21.f};
+                d.approach(home, 4 - i / 16.f, false, i % 3 - 1, (i % 3 - 1) * 26.f);
+                d.passage(home, i % 2, .72f * i / 64);
+                for (const auto* b : {&c.front, &c.glow})
+                    for (const auto& v : b->vertices) {
+                        auto p = v.p;
+                        float x = (350 * std::abs(p.x) + 64 * std::abs(p.z)) / (350 - p.z);
+                        check(x <= c.half() + .001f, "Wall crosses stereo side window");
+                        check(p.z <= (p.y + 68.04f) * .46631f, "Wall clipped by stand");
                     }
             }
 }
@@ -260,6 +306,7 @@ void avatarGpuTest(Stage& stage, Avatar& dancer, mn1::Target& target, GLuint arr
 
 void stereoTest(Stage& stage, Avatar& dancer) {
     highwayBounds();
+    dodgeBounds();
     mn1::Target target;
     GLuint array;
     glGenTextures(1, &array);
@@ -465,8 +512,8 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
         double back = std::min(gate + 4, std::floor(game.musicEnd - .5));
         float x = 0;
         if (gate >= firstGate && gate < game.musicEnd) {
-            float enter = smoothstep(-.7f, .3f, float(beat - gate));
-            float leave = back > gate ? smoothstep(-.65f, .35f, float(beat - back)) : 0;
+            float enter = smoothstep(-1.75f, -.4f, float(beat - gate));
+            float leave = back > gate ? smoothstep(-1.5f, -.35f, float(beat - back)) : 0;
             x = ((int(gate) - firstGate) % 32 ? 24.f : -24.f) * enter * (1 - leave);
         }
         stage.lean = x;
@@ -580,8 +627,8 @@ void samples(Stage& st, Avatar& a, bool save) {
     // Frames 38–47 capture the ten signature poses in song order.
     const float t[] = {0,      2.25f,  4.1f,   8.16f,  9.32f,  14.12f, 17.2f, 0,     104,   16.5f, 18.5f,
                        20.4f,  22.4f,  0,      0,      32.55f, 0,      0,     0,     23,    104,   4.2f,
-                       16.45f, 10.35f, 14.24f, 16.34f, 30.18f, 30.58f, 0,     104,   34.2f, 6.35f, 8.54f,
-                       13.34f, 29.32f, 14.84f, 31.33f, 19.25f, 74,     78,    70,    74,    74,    94,
+                       16.45f, 11.55f, 15.45f, 16.34f, 30.18f, 30.58f, 0,     104,   34.2f, 6.35f, 8.54f,
+                       13.34f, 29.32f, 11.90f, 31.33f, 19.25f, 74,     78,    70,    74,    74,    94,
                        70,     78,     78,     78,     12.4f,  12.5f,  68.8f, 72.6f, 74.f,  80.5f, 86.f,
                        85.34f, 87.15f, 74.55f, 75.09f, 78.88f, 74.93f, 77.41f};
     for (int j = 0; j < int(std::size(t)); j++) {
@@ -606,6 +653,8 @@ void samples(Stage& st, Avatar& a, bool save) {
                 return j >= 59 ? 17.f : -17.f;
             if (j == 61 && b > 77)
                 return 0.f;
+            if (j == 35 && b > 11)
+                return -23.f;
             if (j == 49 || b < 12 || std::fmod(b, 16.) < 12)
                 return 0.f;
             if (j >= 38 && j < 48)
@@ -642,7 +691,10 @@ void samples(Stage& st, Avatar& a, bool save) {
             if (wide)
                 st.layout(a, true);
             if (j >= 23 && st.mode == Playing) {
-                check(j != 23 || st.fx.choice > .9f, "Missing route prompt");
+                if (j == 23 || j == 24 || j == 35) {
+                    check(g.dodgeBeat() == (j == 24 ? 16 : 12), "Missing wall");
+                    check(g.dodgeRoute(st.lean, st.tracked, 0) == (j == 35 ? -1 : 0), "Wrong opening");
+                }
                 check(j != 24 || st.fx.route == -1, "Missing LOVE");
                 check(j != 25 || st.fx.highFive > .9f, "Missing high five");
                 check(j >= 38 || t[j] < 28 || st.fx.route == 1, "Missing BEAT");
@@ -662,7 +714,7 @@ void samples(Stage& st, Avatar& a, bool save) {
                 if (j == 48 || j == 49)
                     check(g.headGrade == (j == 48 ? 0 : 3), "Unexpected head grade");
                 if (j >= 31 && j < 38) {
-                    bool singing = j == 31 || j == 32;
+                    bool singing = j == 31 || j == 32 || j == 35;
                     check((a.micSize > 0) == singing && st.microphone.vertices.empty() != singing,
                           "Mic cue missed");
                     if (singing) {

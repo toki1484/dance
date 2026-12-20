@@ -134,6 +134,10 @@ class Feedback {
         if (bank)
             play(bank->catchHeart());
     }
+    void dodge() noexcept {
+        if (bank)
+            play(bank->dodge());
+    }
     void stop() noexcept {
         for (auto& voice : voices)
             if (voice.started) {

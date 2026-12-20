@@ -116,7 +116,7 @@ int main() {
     assert(!g.palm.streak && g.meetPalm(-17, true, 0, 11, -11));
     assert(g.palm.streak == 1 && !g.palm.finales);
 
-    // Both hands are live between CHOOSE and CENTER. Holding through the
+    // Both hands are live between the two walls. Holding through the
     // reach doesn't consume the later release or modify any score.
     for (bool keys : {false, true}) {
         for (int side : {-1, 1}) {
@@ -167,7 +167,7 @@ int main() {
     assert(!g.soloAt(101).jump && !g.palmCue().reach);
     g.advance(106);
     assert(g.meetPalm(-17, true, 0, 11, -11) && g.palm.streak == 1 && g.palm.count == 4);
-    // Imported choruses can line up with a scored CHOOSE prompt.
+    // Imported choruses can line up with an incoming wall.
     // Preserve the normal gift, without an invisible catch over the cue.
     g.start(2, 0);
     g.localBpm = 130;

@@ -38,7 +38,7 @@ struct ChorusMove {
             float x = std::clamp((t - a) / (b - a), 0.f, 1.f);
             return x * x * (3 - 2 * x);
         };
-        // Leave the first two beats following a CENTER cue for the high five.
+        // Leave the first two beats following a return to center for the high five.
         bool late = bar % 4 == 3;
         auto action = bars[song][slot];
         if (late && action != Pose && action != Reach)

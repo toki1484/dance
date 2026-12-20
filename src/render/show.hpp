@@ -131,33 +131,6 @@ struct Show : Highway {
         // same patch of the moving deck through take-off and landing.
         floorShift = singerShift - standUp * air;
     }
-    // Choice medals float outside the face. Leaning towards one brings
-    // its faceted emblem closer without moving the other target.
-    void choiceMedals(float visibility) {
-        for (int side : {-1, 1}) {
-            const bool love = side < 0;
-            float focus = smoothstep(.04f, .93f, side * fx.gaze);
-            float opacity = visibility * fx.choice * (.86f + focus * .14f);
-            auto hand = singerShift + palms[love ? 1 : 0];
-            float span = wide ? 47.f : 23.f;
-            float x = side * span + singerShift.x * (wide ? .65f : .11f);
-            float y = clamp(hand.y + 5.f, 23.f, 32.f);
-            if (wide)
-                y += 10.f * smoothstep(44.f, 61.f, std::abs(x));
-            vec3 p(x, y + .68f * sinf(beat * 2 + side), 4.f + focus * 8.f);
-            auto hue = love ? rose : aqua;
-            float size = (wide ? 8.1f : 5.05f) * (.78f + .2f * fx.choice + .09f * focus + .045f * pulse);
-            size = std::min(size, room(p + Z * 2.f).x * .8f);
-            front.ring(p - Z * 2.f, size, size, rgba(love ? 0x440d33 : 0x071f4d, opacity), 40);
-            front.ring(p - Z, size, .38f, rgba(hue, opacity));
-            for (int k = 0; k < 4; ++k)
-                segment(front, p, size * 1.13f, .32f, k * 1.5708f + side * beat, .46f + focus * .64f,
-                        rgba(snow, opacity), 1, 10);
-            emblem(front, p, size * (love ? .7f : .76f), love, opacity);
-            halo(glow, p, size * 1.45f, size * 1.75f, hue, (.23f + .28f * focus) * opacity);
-            sparkle(glow, p + vec3(-.42f, .41f, .11f) * size, size * .28f, white, opacity);
-        }
-    }
     // A forward-moving shock wave starts at the skinned right palm.
     // The open middle leaves the hand visible even at peak brightness.
     void highFiveBurst(float age) {
@@ -261,12 +234,6 @@ struct Show : Highway {
                 petals(power);
             else
                 lasers(power);
-        }
-        if (fx.choice > 0) {
-            // Keep the LOVE emblem distinct from the heart burst. Restore
-            // both medals in time for the scored CHOOSE beat.
-            float contact = std::max(fx.palmJoy, smoothstep(.05f, .56f, solo.reach));
-            choiceMedals(1 - .93f * contact * smoothstep(.5f, 1.45f, float(game.gate - game.beat)));
         }
         if (fx.highFive > 0)
             highFiveBurst(std::max(0.f, beat - float(game.flash)));

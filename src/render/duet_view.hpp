@@ -1,5 +1,6 @@
 #pragma once
 #include "volley.hpp"
+#include "dodge.hpp"
 #include "palm_hearts.hpp"
 #include "game/duet.hpp"
 #include "storage/album.hpp"
@@ -188,26 +189,66 @@ struct DuetView : Volley {
             front.ring(point(x), 1.25f * scale, 1.25f * scale, rgba(white));
     }
 
-    // A fixed panel-plane rail stays readable as the viewer leans. Both
-    // targets are valid; the location of the marker previews the decision.
+    void dodgeHint(bool home, bool safe, float remaining, float scale, float y) {
+        const bool buttons = home ? game.manualHome : !tracked || manualLean;
+        const auto accent = safe ? Dodge::mint : white;
+        const auto msg = safe      ? U"そのままキープ！"
+                         : home    ? (buttons ? U"ボタンを離す" : U"頭を中央へ")
+                         : buttons ? U"左か右を押す"
+                                   : U"頭を左か右へ";
+        panel(0, y, 90 * scale, 10.1f * scale, safe ? Dodge::mint : Dodge::red);
+        text.jp(msg, 0, y + .39f * scale, 3.74f * scale, accent);
+        for (int i : {-1, 1}) {
+            const char* direction = i < 0 ? ">>" : "<<";
+            const char* key = ps5()   ? (i < 0 ? "L1" : "R1")
+                              : pad() ? (i < 0 ? "LB" : "RB")
+                              : i < 0 ? "Q"
+                                      : "E";
+            std::string label = safe ? "SAFE" : home ? direction : buttons ? key : i < 0 ? "LEFT" : "RIGHT";
+            text.label(label, i * 32 * scale, y + .32f * scale, 3.71f * scale, Dodge::mint);
+        }
+        const float progress = clamp(1 - remaining * .25f, 0.f, 1.f);
+        front.pill({0, y - 3.61f * scale, 0}, 70 * scale, .66f * scale, rgba(0x464878));
+        for (int i : {-1, 1})
+            front.pill({i * 35 * scale * (1 - progress * .5f), y - 3.61f * scale, 0}, 35 * progress * scale,
+                       .74f * scale, rgba(safe ? Dodge::mint : gold));
+        float yy = wide ? 52.15f : -64.f;
+        front.pill({0, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .93f));
+        text.jp(safe      ? U"壁が通るまで待ってね"
+                : home    ? U"左右の壁の間を通ろう"
+                : buttons ? U"赤い壁をよけて緑の方へ"
+                          : U"赤い壁をよけて左右に約２cm",
+                0, yy, wide ? 2.68f : 2.27f, accent);
+    }
     void headRail() {
         auto& g = game;
         const float scale = wide ? 1.f : .667f, y = wide ? 61.2f : 63.25f;
         const bool home = g.home != 0;
-        double remaining = (home ? g.home : g.gate) - g.beat;
+        const float remaining = float(g.dodgeBeat() - g.beat);
         bool hit = g.beat - g.headAt < 1.12 && (!home || remaining > .65);
         bool fail = hit && g.headGrade == 3;
-        bool cue = !hit && (home || g.gate < g.musicEnd) && remaining <= 4;
+        bool cue = !hit && g.dodgeBeat() && remaining <= 4;
         bool gift = fx.heartAge >= 0 && !hit && !cue;
         float giftAge = g.palm.age(g.beat);
         bool caught = gift && g.palm.caught();
         bool aiming =
             gift && g.palm.catchSide && !caught && giftAge >= 0 && giftAge <= Game::PalmTap::catchClose;
         auto offer = g.palmCue();
-        bool highFive = offer.reach > 0 && g.beat - g.headAt > .65 && (!cue || remaining > .9);
-        bool success = g.beat - g.palm.at < 1.2 && !hit && (!cue || remaining > .9);
-        int side = lean >= Game::sideMM ? 1 : lean <= -Game::sideMM ? -1 : 0;
-        int route = cue && !home ? side : g.route;
+        bool highFive = offer.reach > 0 && g.beat - g.headAt > .65 && (!cue || remaining > 1.4);
+        bool success = g.beat - g.palm.at < 1.2 && !hit && (!cue || remaining > 1.4);
+        Dodge dodge{*this, std::min(maxDepth - 1.f, 21.f)};
+        if (cue) {
+            const bool invite = highFive || success;
+            const int selected = g.dodgeRoute(lean, tracked, manualLean);
+            dodge.approach(home, remaining, invite, selected, lean);
+            if (!invite) {
+                dodgeHint(home, selected != 0, remaining, scale, y);
+                return;
+            }
+        }
+        if (hit && g.beat - g.headAt < .72)
+            dodge.passage(g.lastDodgeHome, fail, float(g.beat - g.headAt));
+        int route = g.route;
         Color accent = fail ? pink : route < 0 ? love : route > 0 ? electric : lilac;
         if (highFive || success || gift)
             accent = love;
@@ -242,26 +283,8 @@ struct DuetView : Volley {
                     continue;
                 }
                 auto mark = point(i * 18);
-                bool goal = cue && (home ? i == 0 : i != 0);
-                bool inside = i == 0 ? std::abs(lean) <= Game::homeMM : i == side;
                 Color c = i < 0 ? love : i > 0 ? electric : gold;
-                if (goal) {
-                    float span = i ? 5.88f : 11.76f;
-                    front.pill(mark, span * scale, 6.45f * scale, rgba(c, inside ? .56f : .23f),
-                               1.5f * scale);
-                    // Two runners converge on the target on the exact beat.
-                    float distance = float(std::clamp(remaining, 0., 4.));
-                    front.ring(mark, (3.1f + .33f * distance) * scale, .39f * scale, rgba(c));
-                    for (int sign : {-1, 1}) {
-                        if (i && i == sign)
-                            continue;
-                        auto runner = mark + X * (sign * distance * 4.5f * scale);
-                        front.ring(runner, 1.22f * scale, 1.22f * scale, rgba(c));
-                        front.ring(runner, .64f * scale, .64f * scale, rgba(white));
-                    }
-                    glow.halo(mark, 11 * scale, 7 * scale, c, inside ? .55f : .23f);
-                } else
-                    front.ring(mark, 1.1f * scale, .44f * scale, rgba(c));
+                front.ring(mark, 1.1f * scale, .44f * scale, rgba(c));
             }
             auto cursor = point(std::clamp(lean, -21.f, 21.f));
             front.ring(cursor, 2.72f * scale, 2.72f * scale, rgba(white));
@@ -299,9 +322,6 @@ struct DuetView : Volley {
         } else if (highFive) {
             tag(-1, "HIGH", love);
             tag(1, "FIVE", love);
-        } else if (cue && !home) {
-            tag(-1, "LOVE", love);
-            tag(1, "BEAT", electric);
         } else {
             const char* input = tracked ? "HEAD" : ps5() ? "L1 / R1" : pad() ? "LB / RB" : "Q / E";
             tag(-1, g.route ? (g.route < 0 ? "LOVE" : "BEAT") : input, accent);
@@ -314,11 +334,6 @@ struct DuetView : Volley {
                 fail          ? pink
                 : hit || link ? gold
                               : snow);
-        }
-        if (cue && !highFive) {
-            for (int i = 0; i < 4; i++)
-                front.pill(point((i - 1.5f) * 3.22f, -3.86f), 2.56f * scale, .72f * scale,
-                           rgba(remaining < 4 - i ? gold : 0x555273));
         }
         const char* left = tracked ? "LEFT" : ps5() ? "L1" : pad() ? "LB" : "Q";
         const char* right = tracked ? "RIGHT" : ps5() ? "R1" : pad() ? "RB" : "E";
@@ -345,17 +360,11 @@ struct DuetView : Volley {
         else if (hit) {
             const char* grades[] = {"PERFECT", "GREAT", "GOOD"};
             if (fail)
-                hint = "HEAD   FAIL    -10 HP";
+                hint = "WALL   FAIL    -10 HP";
             else
-                hint = std::string(g.headSide ? "HEAD   " : "BACK   ") + grades[g.headGrade] + "   " +
+                hint = std::string("DODGE   ") + grades[g.headGrade] + "   " +
                        (g.headErrorMs > 0 ? "+" : "") + std::to_string(g.headErrorMs) + " ms";
-        } else if (cue && !home && !g.sideReady && g.beat - g.palm.at < 4)
-            hint = tracked ? "CENTER   >   CHOOSE" : "RELEASE   >   CHOOSE";
-        else if (cue && !home)
-            hint = std::string(left) + "  <   CHOOSE   >  " + right;
-        else if (cue && home)
-            hint = g.manualHome ? "RELEASE   /   CENTER" : "BACK TO CENTER";
-        else if (link)
+        } else if (link)
             hint = "LINK   +1,000";
         else if (g.linking())
             hint = std::string(g.route < 0 ? "STREAK  " : "PERFECT  ") + std::to_string(g.progress) + " / " +

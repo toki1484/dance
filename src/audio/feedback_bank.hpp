@@ -89,6 +89,21 @@ class Phrase {
         });
     }
 
+    void wind(float duration, float pan, uint32_t seed) {
+        // Sweep the low-pass resonance up as the wall approaches. Keep
+        // the high hiss out of the band occupied by the note attacks.
+        layer(0, duration, .20f, pan, [=, low = 0.f, band = 0.f](float t) mutable {
+            seed = seed * 1664525u + 1013904223u;
+            float noise = float(seed >> 8) / 8388608.f - 1;
+            float u = t / duration;
+            float hz = 260 + 1160 * u * u;
+            float f = 2 * std::sin(.5f * tau * hz / rate);
+            low += f * band;
+            band += f * (noise - low - .66f * band);
+            return low * (6.75f * u * u * (1 - u));
+        });
+    }
+
     Cue finish(float softCeiling = 0) const {
         Cue pcm;
         pcm.reserve(samples.size());
@@ -213,6 +228,16 @@ inline Cue catchHeart() {
     p.bell(.082f, 4186, .128f, .029f, .44f, .10f);
     return p.finish(.066f);
 }
+
+inline Cue dodge() {
+    Phrase p;
+    // A centred warning for either path. Leave a short gap before passage.
+    constexpr float duration = .25f;
+    p.wind(duration, -.53f, 787u);
+    p.wind(duration, .53f, 1489u);
+    p.glide(165, 440, duration, .024f);
+    return p.finish(.108f);
+}
 } // namespace detail
 
 class Bank {
@@ -223,6 +248,7 @@ class Bank {
     std::array<Timbre, 3> sounds;
     Cue heartSound = detail::heart();
     Cue catchSound = detail::catchHeart();
+    Cue dodgeSound = detail::dodge();
     const Timbre& get(int route) const noexcept { return sounds[std::clamp(route, -1, 1) + 1]; }
 
   public:
@@ -254,6 +280,7 @@ class Bank {
     const Cue& highFive(int route) const noexcept { return get(route).highFive; }
     const Cue& heart() const noexcept { return heartSound; }
     const Cue& catchHeart() const noexcept { return catchSound; }
+    const Cue& dodge() const noexcept { return dodgeSound; }
     const Cue& link(int route) const noexcept { return get(route).link; }
 };
 } // namespace orbitfx

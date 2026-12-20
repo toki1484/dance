@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "input/chord.hpp"
+#include "input/head.hpp"
 #include <tuple>
 
 App::App(Host& h, std::ostream& out, fs::path path, Launch options)
@@ -144,18 +145,15 @@ void App::setControls(const Press& event) {
         stage.controls = Controls::Keyboard;
 }
 
-static int direction(unsigned held) {
-    bool left = held & 5, right = held & 10;
-    return left && right ? Game::conflict : left ? -25 : right ? 25 : 0;
-}
-
 void App::playInput() {
     auto& g = stage.game;
     const double seconds = stage.paused ? 0 : music.seconds() - stage.offset * .001;
     const DWORD now = GetTickCount();
     const bool sfx = stage.album.sound;
+    const int wall = g.dodgeBeat();
+    const bool approaching = wall && g.seconds(wall - g.beat) > .35;
     const int choices = g.bonus, returns = g.returns, links = g.links, catches = g.palm.catches;
-    auto advance = [&](double age) { g.advance((seconds - age) * g.tempo() / 60); };
+    auto advance = [&](double age) { advanceButtons(g, (seconds - age) * g.tempo() / 60, heldHeads); };
     for (size_t i = 0; i < host.presses.size(); ++i) {
         const auto& event = host.presses[i];
         setControls(event);
@@ -182,8 +180,6 @@ void App::playInput() {
                 finish();
             else {
                 heldHeads = host.headButtons();
-                if (g.home && g.manualHome && !heldHeads)
-                    g.centerReady = false;
                 music.resume();
                 stage.paused = false;
             }
@@ -192,7 +188,7 @@ void App::playInput() {
         if (!stage.paused && (key == 'Q' || key == 'E')) {
             advance((now - event.time) * .001);
             heldHeads = headChord(host.presses, i, heldHeads);
-            g.headBeat(0, false, direction(heldHeads));
+            g.headBeat(0, false, headDirection(heldHeads));
             if (g.over()) {
                 finish();
                 return;
@@ -223,10 +219,16 @@ void App::playInput() {
     }
     if (!stage.paused) {
         // Never project this frame's head pose back to an earlier lane event.
-        advance(0);
-        heldHeads = host.headButtons();
-        g.headBeat(xr.head.mm, stage.tracked, direction(heldHeads));
+        const unsigned current = host.headButtons();
+        if (headDirection(current) == headDirection(heldHeads))
+            advance(0);
+        else
+            g.advance(seconds * g.tempo() / 60); // Missing edge: the transition time is unknown.
+        heldHeads = current;
+        g.headBeat(xr.head.mm, stage.tracked, headDirection(heldHeads));
         if (sfx && !g.over()) {
+            if (approaching && g.dodgeBeat() == wall && g.beat < wall && g.seconds(wall - g.beat) <= .35)
+                feedback.dodge();
             if (g.palm.catches != catches)
                 feedback.catchHeart();
             if (g.bonus != choices)
@@ -264,7 +266,7 @@ void App::update() {
     }
     if (!stage.tracked)
         g.loseTracking();
-    const int manual = direction(host.headButtons());
+    const int manual = headDirection(host.headButtons());
     stage.manualLean = manual;
     stage.lean =
         manual || (g.home && g.manualHome) ? float(manual == Game::conflict ? 0 : manual) : xr.head.mm;

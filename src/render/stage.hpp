@@ -488,7 +488,7 @@ struct Stage : DuetView {
             text.label(points[i], 17, y, 2.65f, i == 3 ? pink : lilac);
         }
         text.jp(U"EASY は HP 0 でも続行", 0, -7.9f, 2.25f, lime);
-        text.jp(U"拍に合わせて頭を左右へ約２cm", 0, -12.6f, 2.34f, ice);
+        text.jp(U"赤い壁をよけて緑へ　頭を左右に約２cm", 0, -12.6f, 2.34f, ice);
         text.jp(ps5()   ? U"L1 / R1 で代用　中央で離す"
                 : pad() ? U"LB / RB で代用　中央で離す"
                         : U"Q / E で代用　中央で離す",
@@ -502,7 +502,7 @@ struct Stage : DuetView {
         text.label("<   " + std::to_string(offset) + " ms   >", 0, -37, 3.64f, ice);
         text.jp(U"音が遅い場合は値を増やす", 0, -41.9f, 2.1f, lilac);
         text.jp(U"HIGH FIVE　手に頭を合わせてね", 0, -45.7f, 2.2f, love);
-        text.jp(U"次の合図で中央へ　頭のミスは５００点減点", 0, -49.5f, 2.15f, lemon);
+        text.jp(U"両側に壁が来たら中央へ　衝突で５００点減点", 0, -49.5f, 2.15f, lemon);
         text.jp(ps5()   ? U"M  VRMを選択    △  切替"
                 : pad() ? U"M  VRMを選択    Y  切替"
                         : U"M  VRMを選択    V  切替",

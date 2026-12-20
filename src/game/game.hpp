@@ -265,7 +265,8 @@ struct Game {
     int home = 0, returns = 0, headPoints = 0, headSide = 0;
     bool manualHome = false;
     static constexpr float sideMM = 18, homeMM = 7;
-    bool sideReady = true, centerReady = false;
+    int approachSide = 0;
+    bool approachManual = false, lastDodgeHome = false;
     static constexpr int conflict = 1; // Both manual directions held. Never count as center.
     int headGrade = -1, headCounts[4]{}, headErrorMs = 0;
     double headAt = -10;
@@ -351,7 +352,7 @@ struct Game {
             return false;
         palm.hit(side, beat, finishBeat);
         if (palm.streak == PalmTap::goal) {
-            // Never displace a scored CHOOSE / CENTER cue in imported music.
+            // Never displace a scored wall in imported music.
             // Keep the ordinary gift if there isn't time for a clear invitation.
             bool free = !home && (gate >= musicEnd || gate > palm.finaleAt + palm.duration + 4);
             palm.catchSide = free && palm.duration >= 2.0 ? -side : 0;
@@ -439,14 +440,18 @@ struct Game {
     // A new tracking origin cannot complete a movement from the previous one.
     // This can also be called while the song clock is paused.
     void loseTracking() {
+        if (!approachManual)
+            approachSide = 0;
         if (!manualHome)
             home = 0;
     }
 
-    void judgeHead(int side, bool manual = false) {
-        bool returning = home != 0;
+    void judgeHead(int side, bool manual = false, bool held = false) {
+        approachSide = 0;
+        const bool returning = home != 0;
+        lastDodgeHome = returning;
         int at = returning ? home : gate;
-        double dt = seconds(beat - at);
+        double dt = held ? 0 : seconds(beat - at);
         headGrade = side == 0 ? 3 : timingGrade(std::abs(dt));
         headAt = beat;
         headErrorMs = int(std::lround(dt * 1000));
@@ -476,35 +481,42 @@ struct Game {
         if (back > at) {
             home = back;
             manualHome = manual;
-            centerReady = true;
         }
     }
 
-    // A movement is timed on entry into a target, never on a sampled hold.
-    // Crossing back through the other zone rearms the gesture (hysteresis).
-    void headBeat(float lean, bool tracked, int manual) {
-        if (over() || manual == conflict)
-            return;
-        palm.receive(beat, lean, tracked, manual);
-        bool buttons = manual != 0 || (home && manualHome);
-        if (!buttons && !tracked)
-            sideReady = true;
+    int dodgeBeat() const { return home ? home : gate < musicEnd ? gate : 0; }
+    // Return the selected route only when the head is inside an opening.
+    // For the trip back, keep the route and require the original input method.
+    int dodgeRoute(float lean, bool tracked, int manual) const {
+        if (manual == conflict || (home && !manualHome && manual))
+            return 0;
+        const bool buttons = manual || (home && manualHome);
         if (!buttons && (!tracked || !std::isfinite(lean)))
+            return 0;
+        const float position = buttons ? float(manual) : lean;
+        if (home)
+            return std::abs(position) <= homeMM ? headSide : 0;
+        return std::abs(position) >= sideMM ? (position < 0 ? -1 : 1) : 0;
+    }
+    void headBeat(float lean, bool tracked, int manual) {
+        if (over())
             return;
-        if (home && !manualHome && manual)
+        if (manual != conflict)
+            palm.receive(beat, lean, tracked, manual);
+        const int at = dodgeBeat();
+        if (!at || std::abs(beat - at) > headWindow())
             return;
-        float position = buttons ? float(manual) : lean;
-        if (std::abs(position) <= homeMM) {
-            sideReady = true;
-            if (home && centerReady && std::abs(beat - home) <= headWindow())
-                judgeHead(headSide, buttons);
-            centerReady = false;
-        } else if (std::abs(position) >= sideMM) {
-            if (!home && sideReady && gate < musicEnd && std::abs(beat - gate) <= headWindow())
-                judgeHead(position < 0 ? -1 : 1, buttons);
-            sideReady = false;
-            centerReady = true;
-        }
+        // Judge the passage, not the first movement. A safe position on both
+        // sides of the beat still earns PERFECT across a slow display frame.
+        const int side = dodgeRoute(lean, tracked, manual);
+        const bool buttons = manual || (home && manualHome);
+        if (beat < at) {
+            approachSide = side;
+            approachManual = buttons;
+        } else if (side)
+            judgeHead(side, buttons, side == approachSide && approachManual == buttons);
+        else
+            approachSide = 0;
     }
 
     void tick(double b, float lean, bool tracked = true, int manual = 0) {

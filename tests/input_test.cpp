@@ -1,4 +1,5 @@
 #include "input/chord.hpp"
+#include "input/head.hpp"
 #include <cassert>
 
 int main() {
@@ -15,4 +16,38 @@ int main() {
     ++index;
     assert(chord(events, index) == 8 && index == 7);
     assert(laneIndex('P') == -1);
+
+    // Actual intervals from a slow software renderer. No frame landed
+    // anywhere in the timing window, but no button changed in it either.
+    for (unsigned held : {1u, 2u, 4u, 8u}) {
+        Game g;
+        g.tick(11.830, 0, false, headDirection(held));
+        advanceButtons(g, 12.675, held);
+        assert(g.score == 1500 && g.headAt == 12 && g.home == 16 && g.manualHome);
+        advanceButtons(g, 15.5, held);
+        g.headBeat(0, false, 0);
+        advanceButtons(g, 16.55, 0);
+        assert(g.returns == 1 && g.headAt == 16 && g.score == 2000);
+        advanceButtons(g, 27.690, 0);
+        g.headBeat(0, false, headDirection(held));
+        advanceButtons(g, 28.535, held);
+        assert(g.bonus == 2 && g.headCounts[0] == 3 && g.headSide == (held & 5 ? -1 : 1));
+        advanceButtons(g, 33, held);
+        assert(g.headCounts[3] == 1 && !g.home);
+    }
+    for (unsigned held : {0u, 3u, 6u, 9u, 12u}) {
+        Game g;
+        advanceButtons(g, 12.7, held);
+        g.headBeat(0, false, -25); // a new press cannot retroactively dodge
+        assert(!g.bonus && g.headCounts[3] == 1 && g.hp == 90);
+    }
+    Game tracked;
+    tracked.tick(12, -18);
+    advanceButtons(tracked, 16.7, 0);
+    assert(!tracked.returns && tracked.headCounts[3] == 1);
+    Game failed;
+    failed.hp = 10;
+    failed.notes = {{11, 0}};
+    advanceButtons(failed, 12.7, 1);
+    assert(failed.failed() && !failed.bonus && !failed.headCounts[0]);
 }
