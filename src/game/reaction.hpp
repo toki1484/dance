@@ -4,9 +4,9 @@
 // Presentation snapshot shared by the dancer and stage for both eyes.
 // Gaze follows the viewer in screen space. Route is -1 LOVE, +1 BEAT.
 struct Reaction {
-    // In screen space, the leading wrist changes sides just ahead of the hips.
+    // One musical phrase shared by the floor and the skeleton.
     struct Weave {
-        float amount = 0, side = 0, low = 0, lead = 0, rise = 0;
+        float amount = 0, side = 0, low = 0, turn = 0;
     } weave;
     float gaze = 0, choice = 0, highFive = 0, perfect = 0, cheer = 0;
     int route = 0, previousRoute = 0;

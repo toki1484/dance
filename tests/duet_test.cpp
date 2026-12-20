@@ -18,20 +18,31 @@ static void weaveDance() {
         g.notes.clear();
         assert(pose(16).amount == 0 && pose(68).amount == 0);
         for (const auto& target : g.weaves) {
-            // The singer demonstrates the move before the wall arrives.
-            const auto mark = pose(target.beat - .1);
-            assert(mark.amount == 1 && mark.side == target.side && mark.low == float(target.low()));
-            assert(mark.rise == float(target.step == 4));
-            // Scoring (including a miss) cannot cut the current pose short.
+            // Only the broad direction and level coincide with the
+            // opening. The weight should still be moving on every hit.
+            auto before = pose(target.beat - .1);
+            auto mark = pose(target.beat);
+            auto after = pose(target.beat + .1);
+            assert(mark.amount == 1 && mark.side * target.side > .6f);
+            assert(target.low() ? mark.low > .95f : mark.low < .05f);
+            assert(std::abs(after.side - before.side) > .07f);
+            // The musical phrase continues through a missed wall and
+            // freezes on pause, independently of the viewer's motion.
             g.hp = 100;
-            g.advance(target.beat + g.headWindow() + .01);
-            auto held = pose(g.beat);
-            assert(held.amount == 1 && held.side == mark.side && held.low == mark.low);
+            double late = target.beat + g.headWindow() + .01;
+            auto expected = pose(late);
+            g.beat = target.beat;
+            g.advance(late);
+            auto missed = pose(g.beat);
             auto paused = scene.sample(g, 12, 25, true, true, false).weave;
-            assert(paused.side == held.side && paused.low == held.low);
+            for (auto sample : {missed, paused}) {
+                assert(sample.amount == expected.amount && sample.side == expected.side);
+                assert(sample.low == expected.low && sample.turn == expected.turn);
+            }
             if (target.step == 3) {
                 auto sweep = pose(target.beat - 1);
-                assert(sweep.lead * target.side > 0 && sweep.side * target.side < 0 && sweep.low == 1);
+                assert(std::abs(sweep.side) < .01f && sweep.turn * target.side > .9f);
+                assert(sweep.low > .3f && sweep.low < .7f);
             }
             if (target.step == 4)
                 assert(pose(target.beat + 1.5).amount == 0);

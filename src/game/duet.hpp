@@ -11,28 +11,28 @@ class Duet {
         return u * u * (3 - 2 * u);
     }
 
-    // Sample the chart, including already judged steps. A late input or a
-    // miss must never reset the dance or change the direction of the cue.
+    // A phrase takes its opening count and handedness from the chart.
+    // The four judgements never drive individual joints or pause the dance.
     static Reaction::Weave weaveAt(const Game& g) {
         auto first = std::lower_bound(g.weaves.begin(), g.weaves.end(), g.beat - 1.5,
                                       [](const Game::Weave& w, double b) { return w.beat < b; });
-        if (first == g.weaves.end() || first->beat - g.beat > 2)
+        if (first == g.weaves.end())
             return {};
-        // Groups contain four marks. Round back to the opening even
-        // between steps, without relying on the current scoring cursor.
         first -= (first - g.weaves.begin()) % 4;
-        if (g.weaves.end() - first < 4)
+        const float count = float(g.beat - first->beat + 2);
+        if (count <= 0 || count >= 9.5f)
             return {};
-        auto into = [&](int step, double lead, double duration) {
-            return ramp((g.beat - first[step].beat + lead) / duration);
-        };
-        Reaction::Weave w;
-        w.amount = into(0, 1.72, 1.39) * (1 - into(3, -.42, 1.08));
-        w.side = first[0].side * (1 - 2 * into(2, 1.52, 1.34));
-        w.lead = first[0].side * (1 - 2 * into(2, 1.65, .92));
-        w.rise = into(3, 1.44, 1.23);
-        w.low = into(1, 1.5, 1.32) * (1 - w.rise);
-        return w;
+
+        // One continuous side-to-side arc over eight counts. The hips
+        // pass through the downbeats and turn back on the intervening beats.
+        const float phase = (count - 1) * circleRad / 8;
+        const float side = first->side * std::sin(phase);
+        const float turn = first->side * std::cos(phase);
+        // Let the knees spring back between the two bass accents.
+        const float dip = ramp((count - 2) / 2) * (1 - ramp((count - 6) / 2));
+        const float rebound = .5f - .5f * std::cos((count - 4) * circleRad / 2);
+        return {ramp((count - .95) / .95) * (1 - ramp((count - 8) / 1.5)), side, dip * (1 - .52f * rebound),
+                turn};
     }
 
   public:

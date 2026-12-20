@@ -594,7 +594,6 @@ void Avatar::applyExpressions(float beat, float energy, float jump, const Reacti
     wink = std::max(wink, reaction.cheer * (1 - other)) * (1 - blink);
     float joy = std::max(pulse(15.4f, .28f, .28f, .26f), pulse(31.2f, .24f, .32f, .29f));
     joy = std::max({joy * (1 - .6f * cool), reaction.highFive, .7f * clamp(jump, 0.f, 1.f)});
-    joy = std::max(joy, reaction.weave.amount * reaction.weave.rise);
     joy *= 1 - std::max({blink, wink, other});
     if (morphs[Happy].empty() && morphs[OpenSmile].empty())
         joy = 0;
@@ -780,8 +779,10 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     const float step = sinf(phase * .5f);
     const float air = smoothstep(0.f, 1.f, jump);
     const auto& weave = reaction.weave;
-    const float dodge = weave.amount;
-    const float five = reaction.highFive * (1 - dodge);
+    const float sway = weave.amount * weave.side;
+    const float groove = weave.amount * weave.low;
+    const float twist = weave.amount * weave.turn;
+    const float five = reaction.highFive;
     float gaze = clamp(reaction.gaze, -1.f, 1.f);
     const SoloPose solo(reaction.solo, five, gaze);
     const float invite = reaction.choice;
@@ -805,7 +806,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     // Retain the cover pose for Melo, including the depth comparison in F9.
     float cover = melo && !reaction.route
                       ? (1 - smoothstep(1.05f, 2.f, phrase) + smoothstep(15.25f, 16.f, phrase)) *
-                            (1 - strength) * (1 - invite) * (1 - five) * (1 - chorus) * (1 - dodge)
+                            (1 - strength) * (1 - invite) * (1 - five) * (1 - chorus)
                       : 0;
     auto blend = [](const mat4& a, const mat4& b, float w) {
         return mat4_cast(slerp(quat_cast(a), quat_cast(b), w));
@@ -856,12 +857,12 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     bank = solo.mixMark(bank, .36f * mark.bank * lead, .036f * lead, -.04f * offerTwist);
     wind = solo.mixMark(wind, .097f * lead, .22f * solo.twist, .067f * offerTwist);
     dip = solo.mixMark(dip, mark.lean + .01f * p.pulse, .015f, .192f + .014f * p.pulse);
-    // Turn into the leading step, counter-rotate the chest and fold
-    // forward under the bar. Let the planted knees absorb the downbeat.
-    yaw = mix(yaw, .19f * weave.side, dodge);
-    bank = mix(bank, -.055f * weave.side, dodge);
-    wind = mix(wind, -.13f * weave.side, dodge);
-    dip = mix(dip, .03f + .275f * weave.low + .035f * p.pulse, dodge);
+    // Layer the weight transfer over the song's own accents. The
+    // pelvis initiates the turn and the shoulders unwind a little later.
+    yaw += .30f * twist + .08f * sway;
+    bank -= (.052f + .032f * score.routine.sway) * sway;
+    wind += .14f * twist + .11f * sway;
+    dip += .075f * groove;
     mat4 pelvis = rot(yaw * (1 - .73f * five), Y) * rot(bank - .105f * air * slow, Z);
     pelvis = blend(pelvis, rot(.32f, Y) * rot(-.223f, Z), cover);
     if (finale > 0)
@@ -869,9 +870,9 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     set("hips", pelvis);
     float lean = -.17f * roll + .156f * sing * p.turn + .21f * cute * p.turn - .16f * snap + .24f * diagonal;
     lean = solo.mixMark(lean, .64f * mark.bank * lead, -.046f * lead, -.073f * offerTwist);
-    lean = mix(lean, -(.13f + .035f * weave.low) * weave.side, dodge);
+    lean -= .085f * sway - .036f * twist;
     mat4 spine = rot(lean, Z) * rot(tilt + dip + .074f * five, X) *
-                 rot(wind - .125f * sing * p.turn * (1 - solo.amount) * (1 - dodge), Y);
+                 rot(wind - .125f * sing * p.turn * (1 - solo.amount), Y);
     spine = blend(spine, rot(-.023f, Z) * rot(-.06f, Y) * rot(.01f + tilt, X), cover);
     if (finale > 0)
         spine = blend(spine, rot(-.085f + .24f * spread, Z) * rot(.045f + .049f * send, X), finale);
@@ -883,14 +884,12 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     headTilt -= .105f * score.sway * drive;
     headTilt = solo.mixMark(headTilt, mark.tilt * lead, -.09f * lead, .201f * lead);
     pitch -= .09f * solo.reach;
-    headTilt = mix(headTilt, .09f * weave.side - .06f * weave.lead, dodge);
-    pitch = mix(pitch, -.36f - tilt - .92f * dip + .055f * p.pulse, dodge);
+    headTilt += .065f * sway;
     mat4 head = rot(pitch - .092f * crowd - .072f * five, X) * rot(headTilt - .12f * reaction.cheer, Z) *
                 rot(-.73f * (yaw + wind) + .14f * sing * p.turn, Y);
     head = blend(head, rot(-.49f - tilt, X) * rot(.49f, Z) * rot(-.18f, Y), cover);
     head = rot(.51f * solo.twist * solo.turn, Y) * head;
-    gaze *= (1 - solo.turn) * (1 - .74f * dodge);
-    head = rot(.16f * dodge * weave.lead, Y) * head;
+    gaze *= 1 - solo.turn;
     vec3 front = mat3(pelvis * spine * head) * Z;
     float look = .42f * gaze - .8f * std::abs(gaze) * atan2f(front.x, front.z);
     head = rot(clamp(look, -.6f, .6f), Y) * head;
@@ -913,7 +912,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         frame = 0;
     if (solo.style == 2 && solo.pose > .58f)
         frame = 3;
-    if (reaction.palmJoy > .5f || dodge * weave.rise > .5f)
+    if (reaction.palmJoy > .5f)
         frame = 2;
     if (caught > .5f)
         frame = 3;
@@ -930,7 +929,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     x = mix(x * (1 - air) * (1 - .68f * five), -.047f * height, cover);
     x = solo.mixMark(x, lead * mark.shift * height, .022f * lead * height, .057f * lead * height);
     x = mix(x, (.023f + .033f * spread) * height, finale);
-    x = mix(x, (.047f + .034f * weave.low) * weave.side * height, dodge);
+    x = x * (1 - .42f * weave.amount) + height * (.038f + .024f * score.routine.sway) * sway;
     vec3 travel(x, height, 0);
     std::array<Step, 2> legs;
     std::array<mat4, 2> shoes;
@@ -948,14 +947,6 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         auto move = footwork(beat, s, sing, cute, cool);
         score.step(move, beat, s);
         solo.foot(move, s);
-        // Push off the trailing foot, plant both sneakers for the low
-        // weight transfer, then flick the free heel up on the last mark.
-        float free = .5f * (1 - s * weave.side);
-        float flick = free * weave.rise;
-        move.offset = mix(move.offset, vec3(.12f * s, .14f * flick, -.13f * flick), dodge);
-        move.lift = mix(move.lift, flick, dodge);
-        move.toe = mix(move.toe, .64f * flick, dodge);
-        move.swivel = mix(move.swivel, s * .23f, dodge);
         if (finale > 0) {
             float tuck = i ? unfold : 0;
             move.offset = mix(move.offset,
@@ -976,7 +967,9 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         vec3 kick = s < 0 ? vec3(-.203f, .199f, -.03f) : vec3(-.08f, 0, 0);
         leg.goal = Y * foot.y + mix(offset, kick * height, cover);
         leg.crossStep = mix(-.45f * s * air * folded, s < 0 ? 1.f : 0.f, cover);
-        leg.crossStep = mix(leg.crossStep, s * .39f * weave.low, dodge);
+        // Preserve the original planted foot, heel flicks and offbeat
+        // taps. Only open the knees gently as the weight shifts.
+        leg.crossStep += .18f * s * groove + .17f * twist;
         leg.lift = mix(mix(move.lift, folded, air), float(i), cover);
         mat4 shoe = rot(move.swivel, Y) * rot(move.toe, X);
         if (folded * air > 0)
@@ -990,7 +983,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     float bend = .026f * drive * score.tilt + (.016f * sing + .034f * cute + .049f * cool) * p.pulse +
                  .009f * strength * (1 - air);
     bend = solo.mixMark(bend, solo.style == 8 ? .058f : .008f, .002f, .033f);
-    bend = mix(bend, .007f + .132f * weave.low + .018f * p.pulse, dodge);
+    bend += (.071f + .021f * score.routine.sway) * groove;
     travel.y -= height * (.007f + mix(bend, .033f - .027f * send + .005f * p.pulse, finale));
     for (int i : {0, 1}) {
         auto& leg = legs[i];
@@ -1006,7 +999,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     float lipOffset = bones.count("leftEye") ? .057f : melo ? .094f : .082f;
     vec3 lip(-.032f, -.032f, lipOffset + .023f);
     vec3 tip = (rest("head") - shoulderCenter) / height + mat3(head) * lip;
-    float mic = sing * (1 - cover) * (1 - five) * (1 - solo.amount) * (1 - dodge);
+    float mic = sing * (1 - cover) * (1 - five) * (1 - solo.amount);
     mic *= 1 - std::max(caught, smoothstep(0.f, .4f, t) * (1 - smoothstep(3.75f, 4.25f, t)));
     micSize = 0;
     for (int i : {0, 1}) {
@@ -1056,13 +1049,6 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         target = target * (1 - solo.amount) + accent.wrist;
         vec3 clap = i ? vec3(-.126f, .043f, .209f) : vec3(.19f, -.122f, .053f);
         target = mix(target, clap, five);
-        // Trace the opening with the leading arm. Sweep both hands
-        // below the bar, then throw a diagonal V on the final rebound.
-        float guiding = .5f * (1 + s * weave.lead);
-        vec3 guard(.083f * s, -.04f + .03f * p.pulse, .119f);
-        vec3 pointSide(.212f * s, .07f - .162f * weave.low, .089f);
-        vec3 reachUp = mix(vec3(.16f * s, .076f, .11f), vec3(.13f * s, .18f, .065f), guiding);
-        target = mix(target, mix(mix(guard, pointSide, guiding), reachUp, weave.rise), dodge);
         if (finale > 0) {
             // Compensate for the tilted stage as the wrists move forward.
             vec3 together(.053f * s, .009f + .055f * send, .15f + .088f * send);
@@ -1101,18 +1087,11 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         dir = mix(dir, vec3(-.17f, .89f, .2f), i ? mic : 0.f);
         dir = mix(dir, vec3(.17f * s, .97f, .25f), i ? five : 0.f);
         dir = dir * (1 - solo.amount) + accent.fingers;
-        vec3 guide(s, .21f - .97f * weave.low, .13f);
-        vec3 up(.28f * s, 1, .13f);
-        dir = mix(dir, mix(mix(up, guide, guiding), up, weave.rise), dodge);
-        peace = mix(peace, (1 - guiding) * weave.rise, dodge);
-        point = mix(point, guiding * (1 - weave.rise), dodge);
-        fist = mix(fist, mix(1.f, 1 - guiding, weave.rise), dodge);
         if (length(dir) < .01f)
             dir = Y;
         float roll = .2f * sinf(phase - .37f) + 1.27f * std::max({cheek, heart, i ? five : 0.f}) -
                      (i ? mic : 0) * .86f;
         roll = solo.mixMark(roll, accent.shape == SoloPose::Peace ? 1.36f : .48f, .15f, 1.43f);
-        roll = mix(roll, .46f + .89f * weave.rise, dodge);
         mat4 hand = transpose(arm.lower) * aim(X * s, dir) * rot(roll, X);
         hand = blend(hand, rot(s * (i ? -.09f : -.3f), Z), cover);
         if (finale > 0) {

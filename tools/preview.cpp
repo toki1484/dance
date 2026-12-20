@@ -200,7 +200,7 @@ void gameplayStereo(mn1::Target& target, GLuint array, Stage& stage, Avatar& dan
             g.tick(11.9, 0);
         stage.make(dancer, 0);
         if (crossing)
-            check(stage.fx.weave.low == 1 && stage.fx.weave.side == 1 &&
+            check(stage.fx.weave.low > .9f && stage.fx.weave.side > .6f &&
                       stage.bounds.front + stage.singerShift.z >= 19.f,
                   "Dancer behind the mixed wall");
         auto artistWall = capture(dancer), wallOnly = capture(empty);
@@ -1034,7 +1034,9 @@ void liveTest(Stage& st, Avatar& dancer) {
                 standing = height;
             check(cue.low() ? height < standing - .06f : height > standing - .055f,
                   "Crouch height did not match wall");
-            check(st.fx.weave.side * cue.side > .99f && !st.jump, "Jump overrode dodge step");
+            check(st.fx.weave.side * cue.side > .6f && !st.jump, "Weight transfer lost its direction");
+            if (i >= 2)
+                check(dancer.micSize > 0 && !st.microphone.vertices.empty(), "Vocal interrupted by wall");
             check(st.bounds.front + st.singerShift.z >= 19.f && !st.walls.vertices.empty(), "Dodge depth");
             // Missing the last route choice of a short import leaves
             // no further side gates. Keep the footer for the four cues.
@@ -1051,6 +1053,18 @@ void liveTest(Stage& st, Avatar& dancer) {
             g.tick(cue.beat, st.lean, true, 0, st.downMM);
         }
         check(g.weavesCleared == 4 && g.headCounts[0] == 4, "Mixed phrase incomplete");
+        // The old wall override planted both feet through the middle of
+        // the phrase. Check alternating shoe lifts in the stand's frame.
+        float minLift = 0, maxLift = 0;
+        for (int sample = 0; sample <= 32; ++sample) {
+            g.beat = 18 + sample / 8.;
+            auto response = st.duet.sample(g, 0, 0, true, false, false);
+            dancer.pose(float(g.beat), id, st.placement, 0, 0, response);
+            const auto dy = dot(Concert::standUp, dancer.ankles[0] - dancer.ankles[1]);
+            minLift = std::min(minLift, dy);
+            maxLift = std::max(maxLift, dy);
+        }
+        check(minLift < -1 && maxLift > 1, "Dance footwork frozen between walls");
     }
     g = std::move(baseline);
     glDeleteTextures(1, &array);

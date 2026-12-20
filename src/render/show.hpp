@@ -14,8 +14,9 @@ struct Show : Highway {
     void showReaction(const Reaction& reaction, bool prism) {
         fx = reaction;
         prismActive = prism;
-        // Keep the feet on the deck through the four evasive steps.
-        jump *= 1 - fx.weave.amount;
+        // Let the step flow into the next phrase without a second
+        // automatic leap while the knees are straightening.
+        jump *= 1 - smoothstep(0.f, .20f, fx.weave.amount);
     }
     struct Bounds {
         float left = 0, right = 0, top = 0, front = -100, clearance = 100;
@@ -103,9 +104,9 @@ struct Show : Highway {
         float z = std::min(forward, room);
         float margin = std::max(z * .26f, -z * .08f);
         float x = across * drive * (wide ? 46.f + 10.f * chorus : 12.4f + 2.4f * chorus);
-        // Follow the same side as the dancer even at zero crowd energy.
-        // The usual mesh bounds still protect fingers in the outer eye.
-        x = mix(x, fx.weave.side * (wide ? 21.f : 5.f), fx.weave.amount);
+        // A little lateral travel on the beat. Most of the movement
+        // comes from the dancer's feet and hips on the platform.
+        x = mix(x, fx.weave.side * (wide ? 9.f : 2.f), fx.weave.amount);
         if (!wide) {
             // An outstretched hand can be on either side of the moving body.
             // Project both edges, even on the way back to the centre.
