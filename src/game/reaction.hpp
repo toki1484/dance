@@ -7,6 +7,7 @@ struct Reaction {
     // One musical phrase shared by the floor and the skeleton.
     struct Weave {
         float amount = 0, side = 0, low = 0, turn = 0;
+        float count = 0, lead = 0; // Beats from the pickup and opening direction.
     } weave;
     float gaze = 0, choice = 0, highFive = 0, perfect = 0, cheer = 0;
     int route = 0, previousRoute = 0;

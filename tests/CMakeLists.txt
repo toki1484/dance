@@ -18,6 +18,8 @@ endforeach()
 foreach(test IN ITEMS album_test chorus_test feedback_test game_test duet_test head_test palm_test live_test playback_clock_test dualsense_test music_test scores_test launch_test xr_state_test input_test)
   orbit_test(${test})
 endforeach()
+orbit_test(wall_dance_test)
+target_include_directories(wall_dance_test PRIVATE "${vendor}")
 target_include_directories(launch_test PRIVATE "${kit}/include")
 
 if(ORBIT_EGL_TEST)

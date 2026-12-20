@@ -3,6 +3,7 @@
 #include "render/stage.hpp"
 #include "avatar/performance.hpp"
 #include "avatar/footwork.hpp"
+#include "avatar/wall_dance.hpp"
 #include "audio/synth.hpp"
 #include <mn1/target.hpp>
 #include <EGL/egl.h>
@@ -522,8 +523,7 @@ void stereoTest(Stage& stage, Avatar& dancer) {
         }
     }
 }
-// The player follows the performer a little later. Each axis reaches
-// the opening before the beat even on a 30 Hz capture.
+// The simulated player reaches the opening before the beat even at 30 Hz.
 float demoWeaveX(const Game& g, double beat) {
     for (const auto& cue : g.weaves) {
         if (cue.step != 1)
@@ -699,6 +699,58 @@ void heartChain(Stage& st, Avatar& singer, bool save) {
     check(g.palm.finales == 1 && g.palm.catches == 1 && g.weavesCleared == 12 && g.headCounts[0] == 24 &&
               g.combo == int(g.notes.size()) + 24,
           "Chain disturbed a scored cue");
+}
+// Check turns on the solved VRM, including avatars with nonstandard
+// ankle positions. Compare in the plane of the moving stage.
+void wallDances(Stage& st, Avatar& dancer, bool save) {
+    constexpr double highlights[] = {18.55, 18.5, 19.5, 19.92, 19.27, 18.86, 18.52, 19.55, 20.38, 21.52};
+    static_assert(std::size(highlights) == std::size(songs));
+    for (int id = 0; id < int(std::size(songs)); ++id) {
+        auto& g = st.game;
+        g.start(id, 2);
+        st.mode = Playing;
+        st.tracked = true;
+        for (int bar : {16, 32}) {
+            vec3 anchor{};
+            bool planted = false;
+            for (int i = 8; i < 64; ++i) {
+                g.beat = bar + i / 8.;
+                auto frame = st.duet.sample(g, 0, 0, true, false, false);
+                WallDance move(id, frame.weave);
+                if (move.plant < 1)
+                    continue;
+                dancer.pose(float(g.beat), id, st.placement, 0, 0, frame);
+                vec3 foot = dancer.ankles[move.support < 0];
+                if (!planted)
+                    anchor = foot;
+                check(length(foot - anchor) < .05f, "Supporting ankle drifted during turn");
+                planted = true;
+            }
+            check(planted == bool(WallDance::phrases[id].pivot), "Missing turn");
+        }
+        if (!save)
+            continue;
+        g.start(id, 2);
+        double beat = highlights[id];
+        auto lean = [&](double b) { return b >= 11 && b < 16 ? -23.f : demoWeaveX(g, b); };
+        for (const auto& note : g.notes) {
+            if (note.beat > beat)
+                break;
+            g.tick(note.beat, lean(note.beat), true, 0, demoDrop(g, note.beat));
+            g.press(note.lane);
+        }
+        st.lean = lean(beat);
+        st.downMM = demoDrop(g, beat);
+        g.tick(beat, st.lean, true, 0, st.downMM);
+        st.make(dancer, float(g.seconds(beat)));
+        glViewport(0, 0, width, height);
+        st.render(dancer, projection(st.lean, st.downMM));
+        auto pic = pixels();
+        std::ofstream out("dance" + std::to_string(id) + ".ppm", std::ios::binary);
+        out << "P6\n" << width << " " << height << "\n255\n";
+        out.write((char*)pic.data(), pic.size());
+        check(bool(out), "Could not save dance preview");
+    }
 }
 void samples(Stage& st, Avatar& a, bool save) {
     // Frames 38–47 capture the ten signature poses in song order.
@@ -1122,6 +1174,7 @@ int main(int argc, char** argv) {
     else if (shots) {
         samples(st, a, save);
         heartChain(st, a, save);
+        wallDances(st, a, save);
     } else if (argc >= 3)
         demo(st, a, argv[1], std::clamp(std::atoi(argv[2]), 0, 9), wide, argc == 4);
     else

@@ -31,8 +31,12 @@ class Duet {
         // Let the knees spring back between the two bass accents.
         const float dip = ramp((count - 2) / 2) * (1 - ramp((count - 6) / 2));
         const float rebound = .5f - .5f * std::cos((count - 4) * circleRad / 2);
-        return {ramp((count - .95) / .95) * (1 - ramp((count - 8) / 1.5)), side, dip * (1 - .52f * rebound),
-                turn};
+        return {ramp((count - .95) / .95) * (1 - ramp((count - 8) / 1.5)),
+                side,
+                dip * (1 - .52f * rebound),
+                turn,
+                count,
+                float(first->side)};
     }
 
   public:
