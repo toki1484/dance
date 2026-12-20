@@ -1,0 +1,30 @@
+name: Attach Orbit Pop v2.9.1 downloads
+on:
+  push:
+    branches: [release-assets/v2.9.1]
+    paths: [.github/workflows/upload-v291.yml]
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 3386cbd72dbf2b3fbaff90f0182a739ef86fe0a8
+          persist-credentials: false
+      - name: Verify files and attach to the v2.9.1 draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: toki1484/dance
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          test "$(gh api repos/toki1484/dance/releases/489908658 --jq '.tag_name, .draft, .target_commitish' | xargs)" = "v2.9.1 true 6efa763e1abd9a160a4184b55cee53b55f274a13"
+          gh release upload v2.9.1 OrbitPop-2.9.1-Groove.png OrbitPop-2.9.1-Source.zip OrbitPop-2.9.1-Step.png OrbitPop-2.9.1-Turn.png OrbitPop-2.9.1-Vocal.png OrbitPop-2.9.1-Windows-x64.zip SHA256SUMS.txt
+          mkdir downloaded
+          gh release download v2.9.1 --dir downloaded
+          cd downloaded
+          cmp ../SHA256SUMS.txt SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
