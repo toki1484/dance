@@ -1,5 +1,6 @@
 #pragma once
 #include "game/game.hpp"
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -23,6 +24,7 @@ class XrState {
     }
 
   public:
+    using Eye = std::array<float, 3>; // viewerMM in panel coordinates
     Lean head;
 
     void resetTracking() {
@@ -52,10 +54,8 @@ class XrState {
             return now - *startup >= std::chrono::seconds(45);
         return missing && now - *missing >= std::chrono::seconds(10);
     }
-    bool stalled(Time now) const {
-        return delayedFrame || (missing && now - *missing >= pauseDelay);
-    }
-    void submitted(Time begin, Time now, bool tracked, float left, float right) {
+    bool stalled(Time now) const { return delayedFrame || (missing && now - *missing >= pauseDelay); }
+    void submitted(Time begin, Time now, bool tracked, const Eye& left, const Eye& right) {
         // xrWaitFrame has no timeout argument. If the runtime returns after
         // a long wait, surface the gap to the game even on a successful frame.
         delayedFrame = everLive && (now - begin >= pauseDelay || (missing && now - *missing >= pauseDelay));
@@ -65,11 +65,16 @@ class XrState {
         // A missed tracking interval must cancel a pending return even if
         // a new pose arrives before the next game tick.
         freshTracking(begin);
-        if (tracked && now - begin < maxSampleAge && std::isfinite((left + right) * .5f)) {
+        // Project the eye midpoint onto the stand's vertical axis (Kit
+        // OPTICS.ja.md). Panel Y alone counts leaning forward as ducking.
+        const float y = (left[1] + right[1]) * .5f;
+        const float z = (left[2] + right[2]) * .5f;
+        const float height = .90630779f * y + .42261826f * z; // cos/sin 25 degrees
+        const bool wasReady = head.ready;
+        head.sample(tracked && now - begin < maxSampleAge, left[0], right[0], height);
+        if (head.ready)
             sampled = begin;
-            head.sample(true, left, right);
-        } else if (head.ready) {
-            resetTracking();
-        }
+        else if (wasReady)
+            ++generation;
     }
 };

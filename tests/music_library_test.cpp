@@ -119,22 +119,22 @@ static void checkTrack() {
         assert(std::abs(g.seconds(g.musicEnd - 4) - 96) < 1e-6 && g.musicEnd > endBeat);
         assert(std::abs(g.seconds(g.finishBeat - g.musicEnd) - 1) < 1e-6);
 
-        int gates = 0, next = 12;
+        int gates = 0;
         float lean = 0;
         auto advance = [&](double beat) {
-            while (next <= beat && next < g.musicEnd) {
-                if (!lean) {
+            while (int next = g.dodgeBeat()) {
+                if (next > beat)
+                    break;
+                const auto wall = g.dodgeKind();
+                if (wall == Game::Wall::Side) {
+                    assert(next == 12 + 16 * gates);
                     lean = gates % 2 ? 18.f : -18.f;
-                    g.tick(next, lean);
                     ++gates;
-                    assert(g.bonus == gates);
-                    next += 4;
-                } else {
+                } else
                     lean = 0;
-                    g.tick(next, lean);
-                    assert(g.returns == gates);
-                    next += 12;
-                }
+                g.tick(next, lean, true, 0, wall == Game::Wall::Duck ? 18.f : 0.f);
+                assert(g.headGrade == 0 && g.lastWall == wall && g.dodgeBeat() != next);
+                assert(g.bonus == gates && g.returns == gates - int(lean != 0));
             }
             g.tick(beat, lean);
         };
@@ -149,10 +149,13 @@ static void checkTrack() {
         assert(hold == (level > 0) && chord == (level == 2));
         advance(g.musicEnd);
         int total = int(g.notes.size());
-        assert(!g.over() && gates > 6 && total >= 10 && g.hp == 100 && g.counts[0] == total);
-        assert(g.returns == gates && g.headCounts[0] == 2 * gates && g.combo == total + 2 * gates);
+        assert(!g.over() && gates == 12 && total >= 10 && g.hp == 100 && g.counts[0] == total);
+        const int ducks = level == 2 ? 12 : 6, rises = level ? ducks : 0;
+        assert(g.ducksCleared == ducks && g.rises == rises);
+        const int walls = 2 * gates + ducks + rises;
+        assert(g.returns == gates && g.headCounts[0] == walls && g.combo == total + walls);
         assert(g.links > 0 && g.links <= gates);
-        assert(g.score == total * 1000 + gates * 1500 + g.returns * 500 + g.links * 1000);
+        assert(g.score == total * 1000 + gates * 2000 + (ducks + rises) * 500 + g.links * 1000);
         g.tick(g.finishBeat, 0);
         assert(g.over() && library.best(level) == 0);
         library.records[track.key][level] = g.score;
@@ -164,16 +167,17 @@ static void checkTrack() {
         track.start(g);
         g.tick(g.notes.at(9).beat + .14 / g.seconds(1), 0);
         // HARD exhausts HP before the first head cue. On NORMAL that
-        // cue is the tenth miss. EASY still judges the tenth lane miss.
+        // cue is the tenth miss. EASY reaches both the first side and duck.
         assert(g.hp == 0 && g.beat < g.musicEnd);
-        assert(g.counts[3] == (level == 1 ? 9 : 10) && g.headCounts[3] == (level == 2 ? 0 : 1));
+        assert(g.counts[3] == (level == 1 ? 9 : 10) && g.headCounts[3] == 2 - level);
         assert(g.failed() == (level != 0) && g.over() == g.failed());
         if (level == 0) {
             g.tick(endBeat, 0);
             assert(!g.over() && g.counts[3] > 10);
             g.tick(g.musicEnd, 0);
             assert(!g.over() && g.counts[3] == int(g.notes.size()));
-            assert(g.headCounts[3] == 12 && g.live.total == int(g.notes.size()) + 12);
+            constexpr int misses = 12 + 6; // Missed sides and ducks have no return cue.
+            assert(g.headCounts[3] == misses && g.live.total == int(g.notes.size()) + misses);
             g.tick(g.finishBeat, 0);
             assert(g.over() && !g.failed() && g.hp == 0);
         }

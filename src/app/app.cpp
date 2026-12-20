@@ -140,8 +140,8 @@ void App::setControls(const Press& event) {
     if (event.controller)
         stage.controls = event.dualSense ? Controls::DualSense : Controls::XInput;
     else if (laneIndex(event.key) >= 0 || (event.key >= VK_LEFT && event.key <= VK_DOWN) ||
-             event.key == VK_RETURN || event.key == 'V' || event.key == 'M' || event.key == 'Q' ||
-             event.key == 'E' || event.key == VK_F2)
+             event.key == VK_RETURN || event.key == 'V' || event.key == 'M' ||
+             dualsense::headBit(event.key) || event.key == VK_F2)
         stage.controls = Controls::Keyboard;
 }
 
@@ -153,6 +153,7 @@ void App::playInput() {
     const int wall = g.dodgeBeat();
     const bool approaching = wall && g.seconds(wall - g.beat) > .35;
     const int choices = g.bonus, returns = g.returns, links = g.links, catches = g.palm.catches;
+    const int ducks = g.ducksCleared, rises = g.rises;
     auto advance = [&](double age) { advanceButtons(g, (seconds - age) * g.tempo() / 60, heldHeads); };
     for (size_t i = 0; i < host.presses.size(); ++i) {
         const auto& event = host.presses[i];
@@ -185,10 +186,10 @@ void App::playInput() {
             }
             return;
         }
-        if (!stage.paused && (key == 'Q' || key == 'E')) {
+        if (!stage.paused && dualsense::headBit(key)) {
             advance((now - event.time) * .001);
             heldHeads = headChord(host.presses, i, heldHeads);
-            g.headBeat(0, false, headDirection(heldHeads));
+            g.headBeat(0, false, headDirection(heldHeads), 0, headDuck(heldHeads));
             if (g.over()) {
                 finish();
                 return;
@@ -220,12 +221,12 @@ void App::playInput() {
     if (!stage.paused) {
         // Never project this frame's head pose back to an earlier lane event.
         const unsigned current = host.headButtons();
-        if (headDirection(current) == headDirection(heldHeads))
+        if (headDirection(current) == headDirection(heldHeads) && headDuck(current) == headDuck(heldHeads))
             advance(0);
         else
             g.advance(seconds * g.tempo() / 60); // Missing edge: the transition time is unknown.
         heldHeads = current;
-        g.headBeat(xr.head.mm, stage.tracked, headDirection(heldHeads));
+        g.headBeat(xr.head.mm, stage.tracked, headDirection(heldHeads), xr.head.downMM, headDuck(heldHeads));
         if (sfx && !g.over()) {
             if (approaching && g.dodgeBeat() == wall && g.beat < wall && g.seconds(wall - g.beat) <= .35)
                 feedback.dodge();
@@ -233,7 +234,7 @@ void App::playInput() {
                 feedback.catchHeart();
             if (g.bonus != choices)
                 feedback.choose(g.route);
-            if (g.returns != returns)
+            if (g.returns != returns || g.ducksCleared != ducks || g.rises != rises)
                 feedback.highFive(g.route);
             if (g.links != links)
                 feedback.link(g.route);
@@ -266,7 +267,10 @@ void App::update() {
     }
     if (!stage.tracked)
         g.loseTracking();
-    const int manual = headDirection(host.headButtons());
+    const unsigned held = host.headButtons();
+    const int manual = headDirection(held);
+    stage.downMM = xr.head.downMM;
+    stage.duckHeld = stage.mode == Playing && headDuck(held);
     stage.manualLean = manual;
     stage.lean =
         manual || (g.home && g.manualHome) ? float(manual == Game::conflict ? 0 : manual) : xr.head.mm;

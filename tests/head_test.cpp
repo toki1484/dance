@@ -31,7 +31,77 @@ static void timing(int id, int ms, int grade) {
     assert(g.combo == 2 && g.best == 2 && g.headCounts[grade] == 2 && g.counts[grade] == 0);
 }
 
+static void vertical() {
+    for (int level : {0, 1, 2}) {
+        for (int delay : {0, 45, 46, 90, 91, 130, 131}) {
+            Game g;
+            g.start(2, level);
+            g.notes.clear();
+            g.tick(12, -20);
+            g.tick(16, 0);
+            const int first = level == 0 ? 22 : level == 1 ? 20 : 18;
+            assert(g.dodgeBeat() == first && g.dodgeKind() == Game::Wall::Duck);
+            assert(!g.dodgeRoute(25, true, 0, Game::duckMM - .01f));
+            assert(!g.dodgeRoute(25, false, 0, 25));
+            assert(!g.dodgeRoute(0, true, 0, std::numeric_limits<float>::infinity()));
+            const int grade = delay <= 45 ? 0 : delay <= 90 ? 1 : delay <= 130 ? 2 : 3;
+            const double late = delay * g.tempo() / 60000;
+            g.tick(first + late, 0, true, 0, Game::duckMM);
+            assert(g.lastWall == Game::Wall::Duck && g.headGrade == grade);
+            const int points[] = {500, 300, 150, -500};
+            assert(g.score == 2000 + points[grade] && g.route == -1 && g.bonus == 1 && g.returns == 1);
+            if (grade == 3 || !level) {
+                assert(!g.rise && g.dodgeBeat() == (level == 2 ? 22 : 28));
+                continue;
+            }
+            const int at = level == 2 ? 20 : 24;
+            assert(g.dodgeBeat() == at && g.dodgeKind() == Game::Wall::Rise);
+            assert(!g.dodgeRoute(0, true, 0, Game::uprightMM + .01f));
+            assert(!g.dodgeRoute(0, false, 0));
+            g.tick(at + late, 0, true, 0, Game::uprightMM);
+            assert(!g.rise && g.headGrade == grade && g.rises == 1);
+            assert(g.score == 2000 + 2 * points[grade] && g.live.total == 4);
+        }
+    }
+    Game g;
+    g.start(0, 2);
+    g.notes.clear();
+    g.tick(17, 0);
+    g.tick(17.88, 0, true, 0, 23);
+    g.tick(18, 0, true, 0, 24);
+    assert(g.ducksCleared == 1 && g.rise == 20 && !g.manualRise);
+    g.tick(20, 0, false);
+    assert(!g.rise && !g.rises && g.dodgeBeat() == 22);
+    g.tick(22, 0, true, 0, 23);
+    g.tick(24.5, 0, true, 0, 23);
+    assert(!g.rises && g.ducksCleared == 2 && g.headGrade == 3 && g.dodgeBeat() == 28);
+    g.start(0, 2);
+    g.notes.clear();
+    g.tick(17, 0);
+    g.hp = 10;
+    g.tick(25, 0);
+    assert(g.failed() && g.lastWall == Game::Wall::Duck && g.beat < 19);
+    g.start(0, 0);
+    g.notes.clear();
+    g.hp = 0;
+    g.tick(99, 0);
+    assert(!g.failed() && g.headCounts[3] == 9);
+    g.start(0, 2);
+    g.localBpm = 130;
+    g.highlights.assign(100, 1.f);
+    g.prepareGates();
+    assert(g.ducks.empty());
+    g.musicEnd = 24.25;
+    g.highlights.clear();
+    g.prepareGates();
+    assert(g.ducks.empty());
+    g.musicEnd = 24.5;
+    g.prepareGates();
+    assert(g.ducks.size() == 2 && g.ducks[0] == 18 && g.ducks[1] == 22);
+}
+
 int main() {
+    vertical();
     for (int id = 0; id < 10; ++id) {
         timing(id, 0, 0);
         timing(id, 45, 0);
@@ -58,7 +128,8 @@ int main() {
     g.tick(31.9, 0);
     g.tick(32, 8);
     g.tick(33, 0);
-    assert(g.hp == 90 && !g.combo && g.score == 3000 && g.headPoints == -500 && g.lastDodgeHome);
+    assert(g.hp == 90 && !g.combo && g.score == 3000 && g.headPoints == -500 &&
+           g.lastWall == Game::Wall::Center);
     g.tick(43.95, -23);
     g.tick(44, std::numeric_limits<float>::quiet_NaN());
     assert(g.bonus == 2);
@@ -81,7 +152,7 @@ int main() {
     g.tick(91.95, 25);
     g.tick(92, 0);
     g.tick(93, 0);
-    assert(g.bonus == 5 && !g.home && g.headGrade == 3 && !g.lastDodgeHome);
+    assert(g.bonus == 5 && !g.home && g.headGrade == 3 && g.lastWall == Game::Wall::Side);
 
     for (bool keys : {false, true}) {
         Game slow;

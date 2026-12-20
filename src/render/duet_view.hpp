@@ -15,6 +15,8 @@ struct DuetView : Volley {
     bool albumOpen = false, tracked = false;
     float lean = 0;
     int manualLean = 0;
+    float downMM = 0;
+    bool duckHeld = false;
     vec3 tapOrigin{}, heartOrigin{};
     static std::string digits(int n, int count = 2) {
         auto str = std::to_string(n);
@@ -189,45 +191,77 @@ struct DuetView : Volley {
             front.ring(point(x), 1.25f * scale, 1.25f * scale, rgba(white));
     }
 
-    void dodgeHint(bool home, bool safe, float remaining, float scale, float y) {
-        const bool buttons = home ? game.manualHome : !tracked || manualLean;
+    void dodgeHint(Dodge& wall, Game::Wall kind, bool safe, float t, float scale, float y) {
+        const bool home = kind == Game::Wall::Center;
+        const bool duck = kind == Game::Wall::Duck;
+        const bool vertical = duck || kind == Game::Wall::Rise;
+        const bool buttons = vertical ? (duck ? !tracked || duckHeld : game.manualRise)
+                             : home   ? game.manualHome
+                                      : !tracked || manualLean;
         const auto accent = safe ? Dodge::mint : white;
-        const auto msg = safe      ? U"そのままキープ！"
-                         : home    ? (buttons ? U"ボタンを離す" : U"頭を中央へ")
-                         : buttons ? U"左か右を押す"
-                                   : U"頭を左か右へ";
+        const auto msg = safe       ? U"そのままキープ！"
+                         : duck     ? (buttons ? (pad() ? U"十字キー下を押す" : U"Sを長押し") : U"頭を下げる")
+                         : vertical ? (buttons ? U"ボタンを離す" : U"元の高さへ")
+                         : home     ? (buttons ? U"ボタンを離す" : U"頭を中央へ")
+                         : buttons  ? U"左か右を押す"
+                                    : U"頭を左か右へ";
         panel(0, y, 90 * scale, 10.1f * scale, safe ? Dodge::mint : Dodge::red);
         text.jp(msg, 0, y + .39f * scale, 3.74f * scale, accent);
-        for (int i : {-1, 1}) {
-            const char* direction = i < 0 ? ">>" : "<<";
-            const char* key = ps5()   ? (i < 0 ? "L1" : "R1")
-                              : pad() ? (i < 0 ? "LB" : "RB")
-                              : i < 0 ? "Q"
-                                      : "E";
-            std::string label = safe ? "SAFE" : home ? direction : buttons ? key : i < 0 ? "LEFT" : "RIGHT";
-            text.label(label, i * 32 * scale, y + .32f * scale, 3.71f * scale, Dodge::mint);
+        const float yy = wide ? 52.15f : -64.f;
+        if (vertical) {
+            const int step = game.difficulty == 2 ? (game.dodgeBeat() % 16) / 2 : duck ? 1 : 2;
+            const int length = 1 << game.difficulty;
+            text.label(duck ? "DUCK" : "RISE", -32 * scale, y + .32f * scale, 3.62f * scale, ice);
+            text.label(safe ? "SAFE" : std::to_string(step) + " / " + std::to_string(length), 32 * scale,
+                       y + .32f * scale, 3.62f * scale, Dodge::mint);
+            const bool release = !duck && game.manualRise;
+            float drop = duckHeld ? 25.f : release || !tracked || !std::isfinite(downMM) ? 0.f : downMM;
+            wall.heightMarker(drop, duck, safe);
+            front.pill({0, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .93f));
+            const auto hint = safe && step < length ? (duck ? U"次は元の高さへ" : U"次はもう一度下げる")
+                              : safe                ? U"通り過ぎるまで待ってね"
+                              : duck    ? (buttons ? U"押したまま上の壁をくぐる" : U"頭を約２cm下げてくぐる")
+                              : buttons ? U"離して下の壁をよける"
+                                        : U"頭を元の高さに戻す";
+            if (game.beat - game.headAt < .67) {
+                const char* grades[] = {"PERFECT", "GREAT", "GOOD", "FAIL"};
+                std::string score = std::string(grades[game.headGrade]) +
+                                    (game.headPoints > 0 ? "   +" : "   ") + std::to_string(game.headPoints);
+                text.label(score, 0, yy, wide ? 3.08f : 2.64f, game.headGrade == 3 ? pink : gold);
+            } else
+                text.jp(hint, 0, yy, wide ? 2.68f : 2.27f, accent);
+        } else {
+            for (int i : {-1, 1}) {
+                const char* direction = i < 0 ? ">>" : "<<";
+                const char* key = ps5()   ? (i < 0 ? "L1" : "R1")
+                                  : pad() ? (i < 0 ? "LB" : "RB")
+                                  : i < 0 ? "Q"
+                                          : "E";
+                std::string label = safe      ? "SAFE"
+                                    : home    ? direction
+                                    : buttons ? key
+                                    : i < 0   ? "LEFT"
+                                              : "RIGHT";
+                text.label(label, i * 32 * scale, y + .32f * scale, 3.71f * scale, Dodge::mint);
+            }
+            wall.player(std::isfinite(lean) ? lean : 0, safe, home, yy, wide ? 1.05f : 1.f);
         }
-        const float progress = clamp(1 - remaining * .25f, 0.f, 1.f);
         front.pill({0, y - 3.61f * scale, 0}, 70 * scale, .66f * scale, rgba(0x464878));
         for (int i : {-1, 1})
-            front.pill({i * 35 * scale * (1 - progress * .5f), y - 3.61f * scale, 0}, 35 * progress * scale,
-                       .74f * scale, rgba(safe ? Dodge::mint : gold));
-        float yy = wide ? 52.15f : -64.f;
-        front.pill({0, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .93f));
-        text.jp(safe      ? U"壁が通るまで待ってね"
-                : home    ? U"左右の壁の間を通ろう"
-                : buttons ? U"赤い壁をよけて緑の方へ"
-                          : U"赤い壁をよけて左右に約２cm",
-                0, yy, wide ? 2.68f : 2.27f, accent);
+            front.pill({i * 35 * scale * (1 - t * .5f), y - 3.61f * scale, 0}, 35 * t * scale, .74f * scale,
+                       rgba(safe ? Dodge::mint : gold));
     }
     void headRail() {
         auto& g = game;
         const float scale = wide ? 1.f : .667f, y = wide ? 61.2f : 63.25f;
         const bool home = g.home != 0;
         const float remaining = float(g.dodgeBeat() - g.beat);
-        bool hit = g.beat - g.headAt < 1.12 && (!home || remaining > .65);
+        const auto kind = g.dodgeKind();
+        const bool vertical = kind == Game::Wall::Duck || kind == Game::Wall::Rise;
+        const float duration = vertical && g.difficulty == 2 ? 2.f : 4.f;
+        bool hit = g.beat - g.headAt < 1.12 && (!g.dodgeBeat() || remaining > (vertical ? 2.f : .65f));
         bool fail = hit && g.headGrade == 3;
-        bool cue = !hit && g.dodgeBeat() && remaining <= 4;
+        bool cue = !hit && g.dodgeBeat() && remaining <= duration;
         bool gift = fx.heartAge >= 0 && !hit && !cue;
         float giftAge = g.palm.age(g.beat);
         bool caught = gift && g.palm.caught();
@@ -236,18 +270,19 @@ struct DuetView : Volley {
         auto offer = g.palmCue();
         bool highFive = offer.reach > 0 && g.beat - g.headAt > .65 && (!cue || remaining > 1.4);
         bool success = g.beat - g.palm.at < 1.2 && !hit && (!cue || remaining > 1.4);
-        Dodge dodge{*this, std::min(maxDepth - 1.f, 21.f)};
+        Dodge dodge{*this};
+        if (g.beat - g.headAt < .72)
+            dodge.passage(g.lastWall != Game::Wall::Side, g.headGrade == 3, float(g.beat - g.headAt));
         if (cue) {
             const bool invite = highFive || success;
-            const int selected = g.dodgeRoute(lean, tracked, manualLean);
-            dodge.approach(home, remaining, invite, selected, lean);
+            const int selected = g.dodgeRoute(lean, tracked, manualLean, downMM, duckHeld);
+            float progress = clamp(1 - remaining / duration, 0.f, 1.f);
+            dodge.approach(kind, progress, invite, selected);
             if (!invite) {
-                dodgeHint(home, selected != 0, remaining, scale, y);
+                dodgeHint(dodge, kind, selected != 0, progress, scale, y);
                 return;
             }
         }
-        if (hit && g.beat - g.headAt < .72)
-            dodge.passage(g.lastDodgeHome, fail, float(g.beat - g.headAt));
         int route = g.route;
         Color accent = fail ? pink : route < 0 ? love : route > 0 ? electric : lilac;
         if (highFive || success || gift)

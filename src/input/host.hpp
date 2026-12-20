@@ -200,7 +200,8 @@ class Host : public dualsense::Input {
     unsigned headButtons() const {
         if (!active())
             return 0;
-        return Input::headButtons(GetKeyState('Q') & 0x8000, GetKeyState('E') & 0x8000);
+        return Input::headButtons(GetKeyState('Q') & 0x8000, GetKeyState('E') & 0x8000,
+                                  GetKeyState('S') & 0x8000);
     }
     void open(HINSTANCE instance, HMONITOR monitor) {
         WNDCLASSW wc{};
@@ -264,7 +265,7 @@ class Host : public dualsense::Input {
                 }
             }
             if (playing && (m.message == WM_KEYUP || m.message == WM_SYSKEYUP)) {
-                if (m.wParam == 'Q' || m.wParam == 'E')
+                if (dualsense::headBit(int(m.wParam)))
                     presses.push_back({int(m.wParam), m.time, false, true});
                 for (int i = 0; i < 4; ++i)
                     if (m.wParam == WPARAM(laneKeys[i]) && !(buttons & laneButtons[i]))

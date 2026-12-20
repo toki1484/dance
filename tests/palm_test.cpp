@@ -97,6 +97,7 @@ int main() {
     // separately from the consecutive chain. A missed reach has no cost.
     g.start(2);
     g.notes.clear();
+    g.ducks.clear();
     g.gate = 108;
     g.advance(78);
     assert(g.meetPalm(0, false, 25, 11, -11));
@@ -121,6 +122,7 @@ int main() {
     for (bool keys : {false, true}) {
         for (int side : {-1, 1}) {
             g.start(2);
+            g.ducks.clear();
             g.gate = 76;
             g.notes.clear();
             auto step = [&](double beat, int dir) {

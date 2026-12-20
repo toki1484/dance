@@ -41,6 +41,38 @@ int main() {
         g.headBeat(0, false, -25); // a new press cannot retroactively dodge
         assert(!g.bonus && g.headCounts[3] == 1 && g.hp == 90);
     }
+    // A keyboard-to-pad handoff in one timestamp is not a rise.
+    std::vector<Press> handoff{{'S', 41}, {'S', 42, false, true}, {'S', 42, true}, {'S', 43, true, true}};
+    index = 0;
+    unsigned held = headChord(handoff, index, 0);
+    assert(headDuck(held) && !headDirection(held) && index == 0);
+    held = headChord(handoff, ++index, held);
+    assert(headDuck(held) && index == 2);
+    assert(!headDuck(headChord(handoff, ++index, held)));
+
+    Game hard;
+    hard.start(0, 2);
+    hard.notes.clear();
+    hard.tick(17, 0);
+    assert(hard.dodgeKind() == Game::Wall::Duck && hard.dodgeBeat() == 18);
+    for (bool pad : {false, true}) {
+        const auto down = dualsense::headBit('S', pad);
+        auto g = hard;
+        advanceButtons(g, 18.6, down);
+        assert(g.manualRise && g.ducksCleared == 1 && g.headAt == 18);
+        advanceButtons(g, 20.6, 0);
+        assert(g.rises == 1 && g.headAt == 20);
+        advanceButtons(g, 22.6, down);
+        advanceButtons(g, 24.6, 0);
+        assert(g.rises == 2 && g.ducksCleared == 2 && g.headCounts[0] == 4 && g.score == 2000);
+        g = hard;
+        advanceButtons(g, 22.6, down);
+        assert(g.ducksCleared == 2 && g.rises == 0 && g.headCounts[3] == 2);
+        g = hard;
+        g.tick(18, 0, true, 0, Game::duckMM);
+        advanceButtons(g, 20.6, 0);
+        assert(g.ducksCleared == 1 && !g.rises && !g.manualRise);
+    }
     Game tracked;
     tracked.tick(12, -18);
     advanceButtons(tracked, 16.7, 0);

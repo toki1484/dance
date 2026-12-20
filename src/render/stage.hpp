@@ -419,8 +419,8 @@ struct Stage : DuetView {
         auto& g = game;
         title(g.failed() ? "TRY AGAIN" : "STAGE CLEAR", x, y + 10, 4.4f, g.failed() ? pink : ice, snow);
         text.label(std::to_string(g.score) + " pts", x, y + 3.4f, 4.65f, snow);
-        text.label("MAX COMBO " + std::to_string(g.best) + "    HEAD " + std::to_string(g.bonus) +
-                       "    BACK " + std::to_string(g.returns),
+        text.label("MAX COMBO " + std::to_string(g.best) + "    DODGE " +
+                       std::to_string(g.bonus + g.returns + g.ducksCleared + g.rises),
                    x, y - 2, 2.06f, lilac);
         const char* label[] = {"Perfect", "Great", "Good", "Fail"};
         for (int i = 0; i < 4; i++) {
@@ -502,7 +502,8 @@ struct Stage : DuetView {
         text.label("<   " + std::to_string(offset) + " ms   >", 0, -37, 3.64f, ice);
         text.jp(U"音が遅い場合は値を増やす", 0, -41.9f, 2.1f, lilac);
         text.jp(U"HIGH FIVE　手に頭を合わせてね", 0, -45.7f, 2.2f, love);
-        text.jp(U"両側に壁が来たら中央へ　衝突で５００点減点", 0, -49.5f, 2.15f, lemon);
+        text.jp(pad() ? U"頭を下げる　十字キー下でもOK　離すと戻る" : U"頭を下げる　SでもOK　離すと戻る", 0,
+                -49.5f, 2.12f, lemon);
         text.jp(ps5()   ? U"M  VRMを選択    △  切替"
                 : pad() ? U"M  VRMを選択    Y  切替"
                         : U"M  VRMを選択    V  切替",
@@ -562,6 +563,7 @@ struct Stage : DuetView {
         placed.extraHeight = steps * (placed.size == 1 ? 1.f : 2.65f) * (placed.depth == 0 ? .56f : 1.f);
         return placed;
     }
+    float wallFocus = 0;
     void positionSinger(bool landscape) {
         wide = landscape;
         lift = 0;
@@ -570,7 +572,7 @@ struct Stage : DuetView {
         if (mode == Playing)
             lift = (wide ? 11.65f : 10.7f) - (placement.size == 1 ? 5.75f : 0.f) -
                    .65f * livePlacement().extraHeight;
-        travel(livePlacement());
+        travel(livePlacement(), mode == Playing ? wallFocus : 0);
     }
     void make(Avatar& dancer, float time) {
         beat = studio ? .7f : mode == Playing ? float(game.beat) : float(time * tempo() / 60);
@@ -581,6 +583,9 @@ struct Stage : DuetView {
         }
         pulse = .5f + .5f * cosf(beat * circleRad);
         rehearse(game, mode == Playing);
+        const float until = game.dodgeBeat() ? game.dodgeBeat() - beat : 99.f;
+        wallFocus = std::max(1 - smoothstep(2.f, 4.5f, until),
+                             1 - smoothstep(.5f, 2.f, float(game.beat - game.headAt)));
         float priorHeart = response.heartAge;
         response =
             studio ? Reaction{} : duet.sample(game, time, lean, mode == Playing, paused, mode == Result);
@@ -614,8 +619,8 @@ struct Stage : DuetView {
     // layout and skinning results, including the contact shadows.
     void layout(const Avatar& dancer, bool landscape) {
         wide = landscape;
-        for (auto batch : {&back, &lights, &deck, &front, &text, &overlay, &topText, &glow, &road, &accents,
-                           &targets, &bars})
+        for (auto batch : {&back, &lights, &walls, &wallLights, &deck, &front, &text, &overlay, &topText,
+                           &glow, &road, &accents, &targets, &bars})
             batch->vertices.clear();
         avatarName.clear();
         if (library.active)
@@ -712,6 +717,8 @@ struct Stage : DuetView {
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
         };
         add(lights);
+        renderer.draw(walls);
+        add(wallLights);
         renderer.draw(road);
         add(accents);
         renderer.draw(targets);

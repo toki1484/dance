@@ -93,18 +93,20 @@ inline std::vector<Note> chart(int id, int difficulty = 1) {
 // both the last reading and the origin; it must never award a stale bonus.
 struct Lean {
     bool ready = false;
-    float neutral = 0, mm = 0;
-    void sample(bool tracked, float left, float right) {
-        float x = (left + right) * .5f;
-        if (!tracked || !std::isfinite(x)) {
+    float neutral = 0, mm = 0, neutralHeight = 0, downMM = 0;
+    void sample(bool tracked, float left, float right, float height = 0) {
+        const float x = (left + right) * .5f;
+        if (!tracked || !std::isfinite(x - neutral) || !std::isfinite(neutralHeight - height)) {
             *this = Lean{};
             return;
         }
         if (!ready) {
             neutral = x;
+            neutralHeight = height;
             ready = true;
         }
         mm = x - neutral;
+        downMM = neutralHeight - height;
     }
 };
 // Shared dimensions for the dancer, podium and keyboard, in panel mm.
@@ -257,16 +259,42 @@ struct Game {
     bool starClear() const {
         return over() && !failed() && live.total && 10LL * live.successes >= 9LL * live.total;
     }
-    // Give even a three-second import a choice within the recording.
+    enum class Wall { Side, Center, Duck, Rise };
+    Wall lastWall = Wall::Side;
+    std::vector<int> ducks;
+    size_t nextDuck = 0;
+    int rise = 0, ducksCleared = 0, rises = 0;
+    bool manualRise = false;
+    static constexpr float duckMM = 18, uprightMM = 7;
+    int riseDelay() const { return difficulty == 2 ? 2 : 4; }
+
+    // Use the rest between lateral pairs. Keep each group complete and
+    // leave the refrain and optional hand interactions to the singer.
     void prepareGates() {
-        if (musicEnd < 16.5)
-            gate = std::clamp(int(musicEnd - 4.5), 6, 12);
+        gate = std::clamp(int(musicEnd - 4.5), 6, 12);
+        ducks.clear();
+        nextDuck = 0;
+        for (int bar = 16; bar + (difficulty ? 8 : 6) <= musicEnd - .5; bar += 16) {
+            int first = bar + (difficulty == 2 ? 2 : difficulty == 1 ? 4 : 6);
+            int last = bar + (difficulty ? 8 : 6);
+            bool clear = true;
+            for (int i = first - 4; i <= last; ++i)
+                if (chorusAt(i) >= .7f) {
+                    clear = false;
+                    break;
+                }
+            if (!clear)
+                continue;
+            ducks.push_back(first);
+            if (difficulty == 2)
+                ducks.push_back(first + 4);
+        }
     }
     int home = 0, returns = 0, headPoints = 0, headSide = 0;
     bool manualHome = false;
     static constexpr float sideMM = 18, homeMM = 7;
     int approachSide = 0;
-    bool approachManual = false, lastDodgeHome = false;
+    bool approachManual = false;
     static constexpr int conflict = 1; // Both manual directions held. Never count as center.
     int headGrade = -1, headCounts[4]{}, headErrorMs = 0;
     double headAt = -10;
@@ -354,7 +382,7 @@ struct Game {
         if (palm.streak == PalmTap::goal) {
             // Never displace a scored wall in imported music.
             // Keep the ordinary gift if there isn't time for a clear invitation.
-            bool free = !home && (gate >= musicEnd || gate > palm.finaleAt + palm.duration + 4);
+            bool free = !dodgeBeat() || dodgeBeat() > palm.finaleAt + palm.duration + 4;
             palm.catchSide = free && palm.duration >= 2.0 ? -side : 0;
             palm.caughtAt = -10;
         }
@@ -377,6 +405,7 @@ struct Game {
         id = song;
         this->difficulty = difficulty;
         notes = chart(id, difficulty);
+        prepareGates();
     }
     double seconds(double beats) const { return beats * 60 / tempo(); }
     bool holding(int lane) const {
@@ -444,33 +473,53 @@ struct Game {
             approachSide = 0;
         if (!manualHome)
             home = 0;
+        if (!manualRise)
+            rise = 0;
     }
 
     void judgeHead(int side, bool manual = false, bool held = false) {
         approachSide = 0;
-        const bool returning = home != 0;
-        lastDodgeHome = returning;
-        int at = returning ? home : gate;
+        const int at = dodgeBeat();
+        lastWall = dodgeKind();
         double dt = held ? 0 : seconds(beat - at);
         headGrade = side == 0 ? 3 : timingGrade(std::abs(dt));
         headAt = beat;
         headErrorMs = int(std::lround(dt * 1000));
         ++headCounts[headGrade];
-        constexpr int sidePoints[] = {1500, 900, 450, -500}, centerPoints[] = {500, 300, 150, -500};
-        headPoints = (returning ? centerPoints : sidePoints)[headGrade];
+        constexpr int sidePoints[] = {1500, 900, 450, -500}, otherPoints[] = {500, 300, 150, -500};
+        headPoints = (lastWall == Wall::Side ? sidePoints : otherPoints)[headGrade];
         award(headGrade, headPoints);
-        if (returning)
+        const bool success = headGrade < 3;
+        switch (lastWall) {
+        case Wall::Duck:
+            ++nextDuck;
+            if (success) {
+                ++ducksCleared;
+                if (difficulty) {
+                    rise = at + riseDelay();
+                    manualRise = manual;
+                }
+            }
+            return;
+        case Wall::Rise:
+            rise = 0;
+            rises += success;
+            return;
+        case Wall::Center:
             home = 0;
-        else
+            if (success) {
+                flash = beat;
+                ++returns;
+                headSide = 0;
+            }
+            return;
+        case Wall::Side:
             gate += 16;
-        if (headGrade == 3)
+            break;
+        }
+        if (!success)
             return;
         flash = beat;
-        if (returning) {
-            ++returns;
-            headSide = 0;
-            return;
-        }
         ++bonus;
         previousRoute = route;
         route = headSide = side;
@@ -484,11 +533,33 @@ struct Game {
         }
     }
 
-    int dodgeBeat() const { return home ? home : gate < musicEnd ? gate : 0; }
-    // Return the selected route only when the head is inside an opening.
-    // For the trip back, keep the route and require the original input method.
-    int dodgeRoute(float lean, bool tracked, int manual) const {
-        if (manual == conflict || (home && !manualHome && manual))
+    int duckBeat() const {
+        return nextDuck < ducks.size() && ducks[nextDuck] < musicEnd ? ducks[nextDuck] : 0;
+    }
+    int dodgeBeat() const {
+        if (home || rise)
+            return home ? home : rise;
+        const int duck = duckBeat();
+        if (duck && duck < gate)
+            return duck;
+        return gate < musicEnd ? gate : 0;
+    }
+    Wall dodgeKind() const {
+        if (home)
+            return Wall::Center;
+        if (rise)
+            return Wall::Rise;
+        return duckBeat() && duckBeat() < gate ? Wall::Duck : Wall::Side;
+    }
+    // A nonzero value means the head is safe. Only a lateral wall selects a route.
+    int dodgeRoute(float lean, bool tracked, int manual, float downMM = 0, bool duck = false) const {
+        if (manual == conflict)
+            return 0;
+        if (dodgeKind() == Wall::Duck)
+            return duck || (tracked && std::isfinite(downMM) && downMM >= duckMM);
+        if (rise)
+            return !duck && (manualRise || (tracked && std::isfinite(downMM) && downMM <= uprightMM));
+        if (home && !manualHome && manual)
             return 0;
         const bool buttons = manual || (home && manualHome);
         if (!buttons && (!tracked || !std::isfinite(lean)))
@@ -498,7 +569,7 @@ struct Game {
             return std::abs(position) <= homeMM ? headSide : 0;
         return std::abs(position) >= sideMM ? (position < 0 ? -1 : 1) : 0;
     }
-    void headBeat(float lean, bool tracked, int manual) {
+    void headBeat(float lean, bool tracked, int manual, float downMM = 0, bool duck = false) {
         if (over())
             return;
         if (manual != conflict)
@@ -508,8 +579,10 @@ struct Game {
             return;
         // Judge the passage, not the first movement. A safe position on both
         // sides of the beat still earns PERFECT across a slow display frame.
-        const int side = dodgeRoute(lean, tracked, manual);
-        const bool buttons = manual || (home && manualHome);
+        const int side = dodgeRoute(lean, tracked, manual, downMM, duck);
+        const bool buttons = dodgeKind() == Wall::Duck ? duck
+                             : rise                    ? manualRise
+                                                       : manual || (home && manualHome);
         if (beat < at) {
             approachSide = side;
             approachManual = buttons;
@@ -519,11 +592,12 @@ struct Game {
             approachSide = 0;
     }
 
-    void tick(double b, float lean, bool tracked = true, int manual = 0) {
+    void tick(double b, float lean, bool tracked = true, int manual = 0, float downMM = 0,
+              bool duck = false) {
         if (!tracked)
             loseTracking();
         advance(b);
-        headBeat(lean, tracked, manual);
+        headBeat(lean, tracked, manual, downMM, duck);
     }
     void advance(double b) {
         if (over() || !std::isfinite(b))
@@ -557,6 +631,10 @@ struct Game {
         }
         // Expire missed head cues in the same ordered queue as key releases.
         // A missed side consumes its entire phrase, with no second penalty.
+        if (rise && target > rise + grace)
+            due.push_back({rise + grace, nullptr});
+        for (size_t i = nextDuck; i < ducks.size() && ducks[i] < musicEnd && target > ducks[i] + grace; ++i)
+            due.push_back({ducks[i] + grace, nullptr});
         if (home && target > home + grace)
             due.push_back({home + grace, nullptr});
         for (int at = gate; at < musicEnd && target > at + grace; at += 16)

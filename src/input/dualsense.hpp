@@ -23,6 +23,17 @@ using Device = uintptr_t;
 constexpr Mask up = 1, down = 2, left = 4, right = 8, options = 0x10, create = 0x20;
 constexpr Mask l3 = 0x40, r3 = 0x80;
 constexpr Mask l1 = 0x100, r1 = 0x200, cross = 0x1000, circle = 0x2000, square = 0x4000, triangle = 0x8000;
+
+// Keep keyboard and pad holds separate. A release from one source must not
+// cancel the other, even when both events arrive in the same frame.
+constexpr unsigned headBit(int key, bool controller = false) {
+    if (key == 'S')
+        return controller ? 32u : 16u;
+    if (key == 'Q' || key == 'E')
+        return (key == 'Q' ? 1u : 2u) << (controller ? 2 : 0);
+    return 0;
+}
+
 inline bool supported(uint32_t vendor, uint32_t product) {
     return vendor == 0x054c && (product == 0x0ce6 || product == 0x0df2); // DualSense and Edge
 }
@@ -111,7 +122,8 @@ class Input {
         emit(left, 0x25);
         emit(right, 0x27);
         emit(up, 0x26);
-        emit(down, 0x28);
+        if (!playing)
+            emit(down, 0x28);
         emit(options, playing ? 'P' : 0x0d);
         emit(create, 0x1b);
         constexpr int menu[] = {0x71, 0x0d, 'V', 0x1b};
@@ -127,10 +139,14 @@ class Input {
         }
         emit(l1, 'Q');
         emit(r1, 'E');
+        if (playing)
+            emit(down, 'S');
         if (playing && (lifted & l1))
             presses.push_back({'Q', time, true, true, sony});
         if (playing && (lifted & r1))
             presses.push_back({'E', time, true, true, sony});
+        if (playing && (lifted & down))
+            presses.push_back({'S', time, true, true, sony});
     }
 
   protected:
@@ -156,9 +172,10 @@ class Input {
     bool lostFocus = false;
     bool dualSenseConnected() const { return !pads.empty(); }
     bool laneDown(int lane) const { return (buttons & laneButtons[lane]) != 0; }
-    unsigned headButtons(bool keyLeft = false, bool keyRight = false) const {
-        return unsigned(keyLeft) | (unsigned(keyRight) << 1) | (buttons & l1 ? 4u : 0u) |
-               (buttons & r1 ? 8u : 0u);
+    unsigned headButtons(bool keyLeft = false, bool keyRight = false, bool keyDuck = false) const {
+        return (keyLeft ? headBit('Q') : 0) | (keyRight ? headBit('E') : 0) | (keyDuck ? headBit('S') : 0) |
+               (buttons & l1 ? headBit('Q', true) : 0) | (buttons & r1 ? headBit('E', true) : 0) |
+               (buttons & down ? headBit('S', true) : 0);
     }
     bool attach(Device id, uint32_t vendor, uint32_t product) {
         if (!id || !supported(vendor, product))

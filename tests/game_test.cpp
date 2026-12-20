@@ -184,7 +184,13 @@ int main() {
             }
             previous = note.lane;
             last = note.beat;
-            game.tick(note.beat, std::fmod(note.beat, 16.) >= 12 ? -18.f : 0.f);
+            // Play the three pre-chorus vertical groups independently of the scheduler.
+            const double phase = std::fmod(note.beat, 16.);
+            const bool duck = note.beat >= 16 && note.beat < 64 &&
+                              (level == 0   ? phase == 6
+                               : level == 1 ? phase == 4
+                                            : phase == 2 || phase == 6);
+            game.tick(note.beat, phase >= 12 ? -18.f : 0.f, true, 0, duck ? 18.f : 0.f);
             game.press(note.lane);
             assert(game.holding(note.lane) == (note.duration != 0));
         }
@@ -200,10 +206,13 @@ int main() {
         assert(!game.over());
         game.tick(endBeat, 0);
         int size = int(game.notes.size());
-        assert(game.over() && game.best == size + 12 && game.hp == 100);
-        assert(game.counts[0] == size && game.headCounts[0] == 12);
-        assert(game.bonus == 6 && game.returns == 6 && game.live.total == size + 12);
-        assert(game.links == 6 && game.score == size * 1000 + 12000 + 6000);
+        const int ducks = level == 2 ? 6 : 3, rises = level == 0 ? 0 : ducks;
+        const int walls = 12 + ducks + rises;
+        assert(game.ducksCleared == ducks && game.rises == rises && !game.dodgeBeat());
+        assert(game.over() && game.best == size + walls && game.hp == 100);
+        assert(game.counts[0] == size && game.headCounts[0] == walls);
+        assert(game.bonus == 6 && game.returns == 6 && game.live.total == size + walls);
+        assert(game.links == 6 && game.score == size * 1000 + 12000 + 6000 + (ducks + rises) * 500);
         for (auto& note : game.notes)
             assert(note.done && !note.holding);
     };
@@ -323,14 +332,15 @@ int main() {
     game.start(0);
     game.notes.clear();
     game.tick(11.54f, 28); // too early even though either side is playable
-    game.tick(11.8, 0); // rearm before leaning the other way
+    game.tick(11.8, 0);    // rearm before leaning the other way
     game.tick(12, -17.5f);
     assert(game.bonus == 0);
     game.tick(12.2f, -18);
     game.tick(12.3f, -18);
     assert(game.bonus == 1 && game.headCounts[2] == 1);
     game.tick(29, 19);
-    assert(game.bonus == 1 && game.hp == 80 && game.headCounts[3] == 2);
+    // Skipped the return at 16, the duck at 20 (no rise due), then the next side at 28.
+    assert(game.bonus == 1 && game.hp == 70 && game.headCounts[3] == 3);
     Lean head;
     head.sample(true, -24, 40);
     assert(head.ready && head.mm == 0);

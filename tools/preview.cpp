@@ -163,29 +163,53 @@ void gameplayStereo(mn1::Target& target, GLuint array, Stage& stage, Avatar& dan
         }
     }
     check(flight[0] < 0 && flight[1] > 0, "Note did not travel through the panel");
-    // Isolate the front of a real approaching wall in the same scene.
-    // Its mark must cross the glass, while the head cursor stays near.
+    // Follow an overhead bar through both off-axis projections. It
+    // approaches, but even its front edge must stay behind the artist.
     for (int i = 0; i < 2; ++i) {
         g.start(0, 0);
-        g.notes = {{14, 0}};
+        g.notes = {{40, 0}};
+        g.gate = 28;
         const float t = i ? .96875f : .25f;
-        g.tick(8 + 4 * t, 0);
+        g.tick(18 + 4 * t, 0);
         stage.make(dancer, 0);
-        const float nearZ = std::min(stage.maxDepth - 1, 21.f);
-        const vec3 p(0, 9 - 2 * t, mix(-65.f, nearZ, t));
-        auto scene = capture(dancer);
-        for (auto& v : stage.front.vertices)
+        float scale = .44f + .56f * t * t;
+        vec3 p(18.5f * (.8f + .2f * scale), 48.f - 18.f * t, mix(-76.f, -7.f, t));
+        auto scene = capture(empty);
+        for (auto& v : stage.walls.vertices)
             if (std::abs(v.p.z - p.z) < .001f)
                 v.color = vec4(1.f - vec3(v.color), v.color.a);
-        auto inverted = capture(dancer);
-        const float delta = measure(i ? "Near wall" : "Distant wall", scene, inverted, p, {4, 3});
-        check(i ? delta > 1.5f : delta < -4.f, "Wall did not cross the glass");
-        for (auto& v : stage.front.vertices)
-            if (std::abs(v.p.z - nearZ) < .001f)
-                v.color = vec4(1.f - vec3(v.color), v.color.a);
-        auto cursor = capture(dancer);
-        check(measure("Head marker", inverted, cursor, {0, -4.8f, nearZ}, {3, 3}) > delta,
-              "Head marker behind incoming wall");
+        auto inverted = capture(empty);
+        const float delta =
+            measure(i ? "Low overhead bar" : "Distant overhead bar", scene, inverted, p, {3, 2});
+        check(i ? (delta < 0 && delta > -2.f) : delta < -5.f, "Overhead bar lost its approach");
+        check(stage.bounds.front + stage.singerShift.z >= 19.f, "Performer did not come forward");
+    }
+    // Where the centre wall and singer project onto the same pixel, the
+    // singer must hide the wall. Exercise both actual eye images.
+    g.start(0, 0);
+    g.notes = {{40, 0}};
+    g.tick(11.9, 0);
+    stage.make(dancer, 0);
+    auto artistWall = capture(dancer), wallOnly = capture(empty);
+    stage.walls.vertices.clear();
+    stage.wallLights.vertices.clear();
+    auto artist = capture(dancer), neither = capture(empty);
+    for (int eye = 0; eye < 2; ++eye) {
+        int overlap = 0, clear = 0;
+        for (int i = eye * width * height * 3; i < (eye + 1) * width * height * 3; i += 3) {
+            auto distance = [&](const Pixels& a, const Pixels& b) {
+                int d = 0;
+                for (int k = 0; k < 3; ++k)
+                    d += std::abs(a[i + k] - b[i + k]);
+                return d;
+            };
+            if (distance(wallOnly, neither) > 45 && distance(artist, neither) > 45) {
+                ++overlap;
+                clear += distance(artist, artistWall) < 9;
+            }
+        }
+        std::cerr << "Artist clear of walls: " << clear << "/" << overlap << " pixels\n";
+        check(overlap > 500 && clear > .92f * overlap, "Wall painted over singer");
     }
     g.start(0);
 }
@@ -226,19 +250,21 @@ void highwayBounds() {
 // depths in the opposite direction from the near cursor.
 void dodgeBounds() {
     for (bool wide : {false, true})
-        for (bool home : {false, true})
+        for (auto kind : {Game::Wall::Side, Game::Wall::Center, Game::Wall::Duck, Game::Wall::Rise})
             for (int i = 0; i <= 64; ++i) {
                 Concert c;
                 c.wide = wide;
                 c.pulse = i % 2;
-                Dodge d{c, 21.f};
-                d.approach(home, 4 - i / 16.f, false, i % 3 - 1, (i % 3 - 1) * 26.f);
-                d.passage(home, i % 2, .72f * i / 64);
-                for (const auto* b : {&c.front, &c.glow})
+                Dodge d{c};
+                d.approach(kind, i / 64.f, false, i % 3 - 1);
+                d.heightMarker(i * .4f, kind == Game::Wall::Duck, i % 2);
+                d.passage(kind != Game::Wall::Side, i % 2, .72f * i / 64);
+                for (const auto* b : {&c.walls, &c.wallLights})
                     for (const auto& v : b->vertices) {
                         auto p = v.p;
                         float x = (350 * std::abs(p.x) + 64 * std::abs(p.z)) / (350 - p.z);
                         check(x <= c.half() + .001f, "Wall crosses stereo side window");
+                        check(p.z < 0, "Wall crossed in front of glass");
                         check(p.z <= (p.y + 68.04f) * .46631f, "Wall clipped by stand");
                     }
             }
@@ -476,6 +502,16 @@ void stereoTest(Stage& stage, Avatar& dancer) {
         }
     }
 }
+// Keep the mock pose independent of the judge. The descent begins
+// before each bar, and the head returns to neutral before the next one.
+float demoDrop(const Game& g, double beat) {
+    for (int at : g.ducks) {
+        float dt = float(beat - at);
+        if (dt >= -1.05f && dt <= 1.8f)
+            return 25.f * smoothstep(-1.05f, -.35f, dt) * (1 - smoothstep(.8f, 1.8f, dt));
+    }
+    return 0;
+}
 void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bool clip) {
     const int fps = clip ? 30 : 60;
     int w = wide ? 1600 : width, h = wide ? 900 : height;
@@ -517,6 +553,7 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
             x = ((int(gate) - firstGate) % 32 ? 24.f : -24.f) * enter * (1 - leave);
         }
         stage.lean = x;
+        stage.downMM = demoDrop(game, beat);
         stage.tracked = true;
         if (beat >= 0) {
             stage.mode = beat < game.finishBeat ? Playing : Result;
@@ -525,7 +562,7 @@ void demo(Stage& stage, Avatar& dancer, const char* audio, int id, bool wide, bo
                 game.advance(n.beat);
                 game.press(n.lane);
             }
-            game.tick(beat, x);
+            game.tick(beat, x, true, 0, stage.downMM);
         }
         stage.make(dancer, time);
         if (wide)
@@ -568,13 +605,14 @@ void heartChain(Stage& st, Avatar& singer, bool save) {
     vec3 released{};
     for (double b : {78., 79., 90., 91., 99., 99.49, 100.65, 101.65, 102.75, 103.2, 103.94}) {
         while (tick <= b) {
-            g.tick(tick, lean(tick));
+            g.tick(tick, lean(tick), true, 0, demoDrop(g, tick));
             while (next < int(g.notes.size()) && g.notes[next].beat == tick)
                 g.press(g.notes[next++].lane);
             tick += .5;
         }
         st.lean = lean(b);
-        g.tick(b, st.lean);
+        st.downMM = demoDrop(g, b);
+        g.tick(b, st.lean, true, 0, st.downMM);
         st.make(singer, float(g.seconds(b)));
         if (b == 78 || b == 90 || b == 99) {
             int taps = b == 78 ? 1 : b == 90 ? 2 : 3;
@@ -619,17 +657,17 @@ void heartChain(Stage& st, Avatar& singer, bool save) {
             }
         }
     }
-    check(g.palm.finales == 1 && g.palm.catches == 1 && g.headCounts[0] == 12 &&
-              g.combo == int(g.notes.size()) + 12,
+    check(g.palm.finales == 1 && g.palm.catches == 1 && g.headCounts[0] == 24 &&
+              g.combo == int(g.notes.size()) + 24,
           "Chain disturbed a scored cue");
 }
 void samples(Stage& st, Avatar& a, bool save) {
     // Frames 38–47 capture the ten signature poses in song order.
-    const float t[] = {0,      2.25f,  4.1f,   8.16f,  9.32f,  14.12f, 17.2f, 0,     104,   16.5f, 18.5f,
-                       20.4f,  22.4f,  0,      0,      32.55f, 0,      0,     0,     23,    104,   4.2f,
-                       16.45f, 11.55f, 15.45f, 16.34f, 30.18f, 30.58f, 0,     104,   34.2f, 6.35f, 8.54f,
-                       13.34f, 29.32f, 11.90f, 31.33f, 19.25f, 74,     78,    70,    74,    74,    94,
-                       70,     78,     78,     78,     12.4f,  12.5f,  68.8f, 72.6f, 74.f,  80.5f, 86.f,
+    const float t[] = {0,      2.25f,  4.1f,   8.16f,  9.32f,  14.12f, 17.2f, 0,     104,   17.18f, 17.86f,
+                       19.15f, 19.84f, 0,      0,      32.55f, 0,      0,     0,     23,    104,    4.2f,
+                       16.45f, 11.55f, 15.45f, 16.34f, 30.18f, 30.58f, 0,     104,   34.2f, 6.35f,  8.54f,
+                       13.34f, 29.32f, 11.90f, 31.33f, 19.25f, 74,     78,    70,    74,    74,     94,
+                       70,     78,     78,     78,     12.4f,  12.5f,  68.8f, 72.6f, 74.f,  80.5f,  86.f,
                        85.34f, 87.15f, 74.55f, 75.09f, 78.88f, 74.93f, 77.41f};
     for (int j = 0; j < int(std::size(t)); j++) {
         auto& g = st.game;
@@ -639,7 +677,7 @@ void samples(Stage& st, Avatar& a, bool save) {
         st.help = j == 16 || j == 18;
         bool menu = st.help || j == 0 || j == 7 || j == 13 || j == 14 || j == 17;
         st.albumOpen = j == 28;
-        st.tracked = j >= 23;
+        st.tracked = j >= 23 || (j >= 9 && j <= 12);
         st.mode = menu || st.albumOpen ? Menu : (j == 8 || j == 20 || j == 29) ? Result : Playing;
         if (st.albumOpen) {
             st.albumIndex = 7;
@@ -667,7 +705,7 @@ void samples(Stage& st, Avatar& a, bool save) {
         for (auto& n : g.notes) {
             if (n.beat > t[j] || j == 19 || j == 20)
                 break;
-            g.tick(n.beat, lean(n.beat));
+            g.tick(n.beat, lean(n.beat), true, 0, demoDrop(g, n.beat));
             g.press(n.lane);
             if (j >= 57 && j <= 60 && n.beat == (j == 59 ? 78 : 74)) {
                 st.lean = lean(n.beat);
@@ -676,7 +714,13 @@ void samples(Stage& st, Avatar& a, bool save) {
             }
         }
         st.lean = lean(t[j]);
-        g.tick(t[j], st.lean);
+        st.downMM = demoDrop(g, t[j]);
+        g.tick(t[j], st.lean, true, 0, st.downMM);
+        if (j >= 9 && j <= 12) {
+            check(g.dodgeKind() == (j <= 10 ? Game::Wall::Duck : Game::Wall::Rise), "Wrong vertical prompt");
+            check(bool(g.dodgeRoute(st.lean, true, 0, st.downMM)) == (j % 2 == 0),
+                  "Wrong vertical safety indication");
+        }
         if (j == 29) {
             st.addedMedals = st.recordFinale();
             check(st.addedMedals == (beatMedal | starMedal) && st.recordFinale() == 0,
@@ -805,6 +849,7 @@ void liveTest(Stage& st, Avatar& dancer) {
     g.start(7, 2);
     // Baseline travel is measured without the high-five overlay on beat 16.
     g.gate = 28;
+    g.ducks.clear(); // isolate the choreography from the new vertical sequence
     for (auto& n : g.notes) {
         if (n.beat > 16.5)
             break;
@@ -940,7 +985,9 @@ void liveTest(Stage& st, Avatar& dancer) {
             st.measure(dancer);
             st.wide = false;
             st.lift = 10.7f - (size == 1 ? 5.75f : 0);
-            st.travel(place);
+            // Interleave free dance with the closer position used during
+            // dodges, at every depth and size including custom avatars.
+            st.travel(place, i % 2 ? 1.f : 0.f);
             for (auto& part : dancer.parts)
                 for (auto& v : part.batch.vertices) {
                     vec3 a = v.p + st.singerShift;

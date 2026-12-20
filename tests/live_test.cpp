@@ -39,8 +39,12 @@ int main() {
     assert(g.live.total == 3 && g.live.hits == 2 && g.live.percent() == 67);
     g.tick(16, 0);
     assert(g.returns == 1 && g.live.total == 4 && g.live.hits == 3 && g.live.percent() == 75);
+    g.tick(20, 0, true, 0, 20);
+    assert(g.ducksCleared == 1 && g.live.total == 5 && g.live.hits == 4 && g.live.percent() == 80);
+    g.tick(24, 0);
+    assert(g.rises == 1 && g.live.total == 6 && g.live.hits == 5 && g.live.percent() == 83);
     g.tick(29, 0);
-    assert(g.headCounts[3] == 1 && g.live.total == 5 && g.live.hits == 3 && g.live.percent() == 60);
+    assert(g.headCounts[3] == 1 && g.live.total == 7 && g.live.hits == 5 && g.live.percent() == 71);
     g.start(5);
     for (int i = 0; i < 1000; i++) {
         g.beat = i * .25;

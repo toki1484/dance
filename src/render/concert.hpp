@@ -9,6 +9,9 @@ struct Concert {
                            lime = 0x57ffc9, lemon = 0xffda58, snow = 0xf7fbff, night = 0x111333,
                            lilac = 0xd6d2ff;
     Batch back, lights, deck, targets, bars, front, glow, text, overlay, topText, eyeLetters, road, accents;
+    // Both obstacle passes are composited before the artist. Even the
+    // additive light and passage fragments must respect the silhouette.
+    Batch walls, wallLights;
     bool wide = false;
     float beat = 0, pulse = 0, lift = 0;
     Reaction fx;

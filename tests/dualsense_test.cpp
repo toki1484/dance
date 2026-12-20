@@ -158,6 +158,57 @@ void gameplay(Layout layout) {
     assert(g.counts[3] == 1 && g.hp == 90 && g.combo == 0);
 }
 
+void duck(Layout layout) {
+    Fixture f(layout);
+    f.send(4, 0, true, 10);
+    f.send(4, 0, true, 20);
+    assert(f.presses.size() == 1 && f.presses.front().time == 10);
+    f.expect('S');
+    assert(f.headButtons() == headBit('S', true));
+    assert(f.headButtons(false, false, true) == (headBit('S') | headBit('S', true)));
+    f.send(8, 0, true, 30);
+    f.expect('S', true);
+    assert(f.headButtons(false, false, true) == headBit('S'));
+
+    // A face chord on a simultaneous duck stays together. Shoulder and
+    // D-pad handoffs are also one event group at their original timestamp.
+    f.send(0x34, 1, true, 40);
+    size_t i = 0;
+    assert(chord(f.presses, i) == 3 && i == 1);
+    ++i;
+    auto held = headChord(f.presses, i, 0);
+    assert(i == 3 && held == f.headButtons() && held == (headBit('S', true) | headBit('Q', true)));
+    f.presses.clear();
+    f.send(0x38, 2, true, 50);
+    i = 0;
+    held = headChord(f.presses, i, held);
+    assert(i == 2 && held == f.headButtons() && held == headBit('E', true));
+    f.presses.clear();
+    f.send(8, 0, true, 60);
+    f.presses.clear();
+
+    f.send(4, 0, true, 70);
+    f.expect('S');
+    f.suspend();
+    assert(f.headButtons() == 0);
+    f.send(4, 0, true, 80, false);
+    f.send(4, 0, true, 90);
+    assert(f.presses.empty() && f.headButtons() == headBit('S', true));
+    f.detach(pad, 100, true, true);
+    f.expect('S', true);
+    assert(!f.headButtons());
+
+    f.xinput(0, down, 200, false, true);
+    f.expect(0x28, false, false);
+    f.xinput(0, 0, 210, false, true);
+    assert(f.presses.empty());
+    f.xinput(0, down, 220, true, true);
+    f.expect('S', false, false);
+    assert(f.headButtons() == headBit('S', true));
+    f.xinput(0, 0, 230, true, true);
+    f.expect('S', true, false);
+}
+
 void routing() {
     Fixture f(usb);
     assert(!f.attach(20, 0x045e, 0x0ce6) && !f.attach(21, 0x054c, 0x09cc));
@@ -260,6 +311,7 @@ int main() {
     for (auto layout : {usb, basic, padded, enhanced}) {
         menus(layout);
         gameplay(layout);
+        duck(layout);
     }
     std::array<uint8_t, 78> bytes{};
     assert(!dualsense::decode(nullptr, 64) && !dualsense::decode(bytes.data(), bytes.size()));

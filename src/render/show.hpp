@@ -59,7 +59,7 @@ struct Show : Highway {
             }
         }
     }
-    void travel(Placement placement) {
+    void travel(Placement placement, float wallFocus = 0) {
         const float theta = (beat - .5f) * circleRad / 8;
         float amount = energy * (placement.depth == 0 ? .56f : 1.f);
         // Carve a wide figure eight. Every other pass through the centre
@@ -93,6 +93,11 @@ struct Show : Highway {
         // on early offers. The reserve covers differences in arm poses
         // even when the far preset reduces the platform travel.
         room -= 2.f * std::max(0.f, 2.f - steps) * solo.approach;
+        // The artist leads the incoming wall. Bring the actual posed mesh
+        // forward, preserving the depth preset and both optical clearances.
+        const float lead = placement.depth == 0 ? 13.f : placement.depth == 1 ? 21.f : 25.f;
+        forward = mix(forward, std::max(forward, lead - bounds.front), wallFocus);
+        across *= 1 - .68f * wallFocus * (1 - chorus);
         float z = std::min(forward, room);
         float margin = std::max(z * .26f, -z * .08f);
         float x = across * drive * (wide ? 46.f + 10.f * chorus : 12.4f + 2.4f * chorus);

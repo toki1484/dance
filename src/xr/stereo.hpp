@@ -203,8 +203,8 @@ class Stereo {
             ProjectionCheck check;
             // Simulation and vertex updates are complete before frame(). Only
             // the projection matrix and the framebuffer change between eyes.
-            float eyes[2]{};
-            bool tracked = true;
+            XrState::Eye eyes[2]{};
+            bool valid[2]{};
             auto result = session->frame([&](const mn1::Eye& eye) {
                 auto panel = glm::make_mat4(eye.panelMM.data());
                 target.render(eye, [&] {
@@ -212,8 +212,8 @@ class Stereo {
                     if (!loggedPair || !loggedTracking || readRings)
                         check.sample(eye, panel, readRings);
                 });
-                eyes[eye.index] = eye.viewerMM[0];
-                tracked = tracked && eye.calibrated && eye.positionTracked;
+                eyes[eye.index] = eye.viewerMM;
+                valid[eye.index] = eye.calibrated && eye.positionTracked;
             });
             bool submitted = result == mn1::Frame::submitted;
             const auto now = Clock::now();
@@ -225,8 +225,8 @@ class Stereo {
                 state.waiting(begin);
                 const bool held = result == mn1::Frame::held;
                 if (state.timedOut(now) && !session->waitPending())
-                    throw std::runtime_error(held ? "OpenXR held stereo output too long" :
-                                                    "Timed out waiting for OpenXR READY");
+                    throw std::runtime_error(held ? "OpenXR held stereo output too long"
+                                                  : "Timed out waiting for OpenXR READY");
                 loggedRings = false;
                 if (reconnect)
                     return false;
@@ -237,8 +237,8 @@ class Stereo {
                 else
                     status("XR WAIT", L"PC表示｜OpenXR 開始待ち");
             } else {
-                state.submitted(begin, now, tracked, eyes[0], eyes[1]);
-                tracked = state.head.ready;
+                state.submitted(begin, now, valid[0] && valid[1], eyes[0], eyes[1]);
+                const bool tracked = state.head.ready;
                 if (tracked)
                     status("MN1 TRACKED", L"MN1 立体送信中・位置追跡中");
                 else
