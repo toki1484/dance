@@ -710,7 +710,7 @@ void wallDances(Stage& st, Avatar& dancer, bool save) {
         g.start(id, 2);
         st.mode = Playing;
         st.tracked = true;
-        for (int bar : {16, 32}) {
+        for (int bar : {16, 32, 48}) {
             vec3 anchor{};
             bool planted = false;
             for (int i = 8; i < 64; ++i) {
@@ -726,30 +726,56 @@ void wallDances(Stage& st, Avatar& dancer, bool save) {
                 check(length(foot - anchor) < .05f, "Supporting ankle drifted during turn");
                 planted = true;
             }
-            check(planted == bool(WallDance::phrases[id].pivot), "Missing turn");
+            check(planted == bool(WallDance::phrases[id][bar / 16 - 1].pivot), "Missing turn");
         }
-        if (!save)
-            continue;
+    }
+
+    // Compare the same passage with one miss and a complete streak.
+    // Use actual head and key input, including the first pair of gates.
+    auto& g = st.game;
+    auto capture = [&](int id, double beat, bool miss, std::string name) {
         g.start(id, 2);
-        double beat = highlights[id];
-        auto lean = [&](double b) { return b >= 11 && b < 16 ? -23.f : demoWeaveX(g, b); };
-        for (const auto& note : g.notes) {
-            if (note.beat > beat)
-                break;
-            g.tick(note.beat, lean(note.beat), true, 0, demoDrop(g, note.beat));
-            g.press(note.lane);
+        auto lean = [&](double b) {
+            if (miss && std::fmod(b, 16.) >= 6 && std::fmod(b, 16.) < 7)
+                return 0.f;
+            return std::fmod(b, 16.) >= 12 ? -23.f : demoWeaveX(g, b);
+        };
+        size_t next = 0;
+        for (double tick = 0; tick <= beat; tick += .5) {
+            g.tick(tick, lean(tick), true, 0, demoDrop(g, tick));
+            while (next < g.notes.size() && g.notes[next].beat == tick)
+                g.press(g.notes[next++].lane);
         }
         st.lean = lean(beat);
         st.downMM = demoDrop(g, beat);
         g.tick(beat, st.lean, true, 0, st.downMM);
         st.make(dancer, float(g.seconds(beat)));
-        glViewport(0, 0, width, height);
-        st.render(dancer, projection(st.lean, st.downMM));
-        auto pic = pixels();
-        std::ofstream out("dance" + std::to_string(id) + ".ppm", std::ios::binary);
-        out << "P6\n" << width << " " << height << "\n255\n";
-        out.write((char*)pic.data(), pic.size());
-        check(bool(out), "Could not save dance preview");
+        if (save && !name.empty()) {
+            glViewport(0, 0, width, height);
+            st.render(dancer, projection(st.lean, st.downMM));
+            auto pic = pixels();
+            std::ofstream out(name + ".ppm", std::ios::binary);
+            out << "P6\n" << width << " " << height << "\n255\n";
+            out.write((char*)pic.data(), pic.size());
+            check(bool(out), "Could not save dance preview");
+        }
+        return st.bounds.front + st.singerShift.z;
+    };
+    if (save)
+        for (int id = 0; id < int(std::size(songs)); ++id)
+            capture(id, highlights[id], false, "dance" + std::to_string(id));
+    const double accents[] = {19.5, 36., 51.55};
+    for (int i = 0; i < 3; ++i) {
+        if (save)
+            capture(2, accents[i], false, "step" + std::to_string(i));
+        const double peak = 25.2 + 16 * i;
+        float missed = capture(2, peak, true, "");
+        check(st.fx.weave.streak == 1 && !st.fx.weave.finish, "Unexpected missed-wall finale");
+        float hit = capture(2, peak, false, "pose" + std::to_string(i));
+        check(st.fx.weave.streak == 4 && st.fx.weave.finish == 1 && st.fx.solo.pose == 1 &&
+                  g.weavesCleared == 4 * (i + 1),
+              "Missing four-wall pose");
+        check(hit > missed + 5 && hit < st.placement.frontLimit(), "Wall pose outside depth reserve");
     }
 }
 void samples(Stage& st, Avatar& a, bool save) {

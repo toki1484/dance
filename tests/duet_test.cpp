@@ -52,8 +52,96 @@ static void weaveDance() {
     }
 }
 
+static void weaveStreak() {
+    Game g;
+    Duet duet;
+    auto frame = [&](bool paused = false) { return duet.sample(g, 0, 0, true, paused, false); };
+    for (int song = 0; song < 10; ++song) {
+        g.start(song, 2);
+        g.notes.clear();
+        bool marks[10]{};
+        for (const auto& cue : g.weaves) {
+            if (cue.step == 1) {
+                g.tick(cue.beat - 6, -23);
+                g.tick(cue.beat - 2, 0);
+                assert(frame().weave.streak == 0);
+            }
+            // All three passing grades qualify, independently of note combo.
+            const double delay = cue.step == 2 ? .075 : cue.step == 4 ? .115 : 0.;
+            g.tick(cue.beat + delay * g.tempo() / 60, 23 * cue.side, true, 0, cue.low() ? 25 : 0);
+            assert(g.headGrade == (cue.step == 2 ? 1 : cue.step == 4 ? 2 : 0));
+            assert(cue.streak == cue.step && frame().weave.streak == cue.step);
+            if (cue.step == 3)
+                g.judge(3, 0);
+            g.advance(cue.judgedAt + .5);
+            auto w = frame().weave;
+            if (cue.step < 4) {
+                assert(std::abs(w.drive - cue.step / 3.f) < .001f && w.finish == 0);
+                continue;
+            }
+            assert(w.finish > 0 && w.finish < 1 && frame(true).weave.finish == w.finish);
+            const int score = g.score;
+            g.advance(cue.beat + 1.3);
+            auto peak = frame();
+            assert(peak.weave.finish == 1 && peak.weave.amount == 0 && peak.solo.pose == 1);
+            assert(!marks[peak.solo.style] && !peak.solo.reach && !g.palmCue().reach);
+            marks[peak.solo.style] = true;
+            g.advance(cue.beat + 3);
+            assert(!frame().weave.finish && !frame().solo.pose && g.score == score);
+        }
+        assert(g.weavesCleared == 12);
+    }
+    // An import can put an invitation directly after the fourth wall.
+    // The shorter pose should still peak, then yield to the real hand.
+    for (int onset : {25, 26, 27}) {
+        g.start(0, 2);
+        g.notes.clear();
+        g.localBpm = 125;
+        g.localStyle = 1;
+        g.variant = 1; // Poolside FM, slot 6 is a reach.
+        g.highlights.assign(96, 0);
+        std::fill(g.highlights.begin() + onset - 4, g.highlights.end(), 1.f);
+        g.prepareGates();
+        g.tick(12, 23);
+        g.tick(16, 0);
+        assert(g.weaves.size() == 4);
+        for (const auto& cue : g.weaves)
+            g.tick(cue.beat, 23 * cue.side, true, 0, cue.low() ? 25 : 0);
+        g.advance(25);
+        auto pose = frame();
+        assert(pose.weave.finish == 1 && pose.solo.pose == 1 && !pose.solo.reach);
+        g.advance(26);
+        assert(!frame().weave.finish && frame().solo.reach == g.soloAt(26).reach);
+        if (onset <= 26)
+            assert(frame().solo.reach == 1 && g.palmCue().reach == 1);
+    }
+    for (int miss = 1; miss <= 4; ++miss) {
+        g.start(2, 2);
+        g.notes.clear();
+        g.tick(12, -23);
+        g.tick(16, 0);
+        for (int i = 0; i < 4; ++i) {
+            const auto& cue = g.weaves[i];
+            assert(cue.judgedAt < 0 && !cue.streak);
+            if (cue.step == miss)
+                g.advance(cue.beat + g.headWindow() + .01);
+            else
+                g.tick(cue.beat, 23 * cue.side, true, 0, cue.low() ? 25 : 0);
+            assert(frame().weave.streak == cue.step - (cue.step >= miss ? miss : 0));
+            assert(frame().weave.amount > 0);
+        }
+        g.advance(25.2);
+        assert(g.weavesCleared == 3 && !frame().weave.finish && !frame().solo.pose);
+    }
+    g.start(2, 2);
+    g.notes.clear();
+    g.advance(25.3); // One slow frame across a whole group.
+    assert(g.nextWeave == 4 && !frame().weave.streak && !frame().weave.finish);
+}
+
 int main() {
     weaveDance();
+    weaveStreak();
     Game g;
     Duet scene;
     auto frame = [&](float time, float lean, bool paused = false) {

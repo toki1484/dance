@@ -8,34 +8,71 @@
 // The pickup is count zero. No input, hit or miss restarts a movement.
 struct WallDance {
     enum Step { Glide, Cross, Flick, Kick, Tap, Knee, Lock, Sweep };
+    enum Gesture { Base, Halo, Wave, Cheek, Bloom, Sky, Punch, Wheel, Square, Gather, Slash, Burst };
     struct Phrase {
         Step steps[8];
-        int pivot, mirrored; // Counts of the plant, zero for travelling steps.
-        float rotation;      // Revolutions. Fractions turn out and come back.
+        int pivot;      // Count of the plant, zero for travelling steps.
+        float rotation; // Revolutions. Fractions turn out and come back.
+        Gesture entry, finish;
     };
-    static constexpr Phrase phrases[] = {
-        {{Sweep, Flick, Cross, Sweep, Glide, Cross, Sweep, Flick}, 2, 3, 1},     // Lemon Orbit
-        {{Glide, Cross, Glide, Sweep, Glide, Cross, Glide, Sweep}, 0, 0, 0},     // Poolside FM
-        {{Flick, Cross, Flick, Tap, Cross, Flick, Cross, Flick}, 0, 0, 0},       // Peach Radio
-        {{Sweep, Glide, Sweep, Glide, Cross, Glide, Sweep, Glide}, 3, 4, -.21f}, // Velvet Sky
-        {{Tap, Knee, Tap, Knee, Tap, Tap, Knee, Kick}, 0, 0, 0},                 // Bubble Rush
-        {{Cross, Glide, Sweep, Cross, Kick, Glide, Cross, Sweep}, 2, 3, .16f},   // Moon Taxi
-        {{Lock, Tap, Lock, Cross, Lock, Lock, Tap, Lock}, 0, 0, 0},              // Pixel Picnic
-        {{Knee, Flick, Knee, Flick, Cross, Knee, Kick, Flick}, 0, 0, 0},         // Star Relay
-        {{Cross, Kick, Sweep, Kick, Cross, Knee, Glide, Sweep}, 5, 4, -1},       // Neon Comet
-        {{Knee, Kick, Cross, Knee, Flick, Sweep, Knee, Kick}, 4, 5, 1},          // Supernova
+    // Each row has an opening, an answer and a finale. The first pass
+    // keeps the song's signature; the next two move the accents to other
+    // counts, with new preparations, arm paths and exits from the turn.
+    static constexpr int variations = 3;
+    static constexpr Phrase phrases[][variations] = {
+        // Lemon Orbit
+        {{{Sweep, Flick, Cross, Sweep, Glide, Cross, Sweep, Flick}, 2, 1, Base, Base},
+         {{Glide, Cross, Flick, Sweep, Knee, Tap, Glide, Cross}, 4, .23f, Wave, Halo},
+         {{Knee, Cross, Flick, Sweep, Kick, Cross, Flick, Sweep}, 3, -1, Halo, Burst}},
+        // Poolside FM
+        {{{Glide, Cross, Glide, Sweep, Glide, Cross, Glide, Sweep}, 0, 0, Base, Base},
+         {{Tap, Sweep, Glide, Cross, Flick, Sweep, Tap, Glide}, 3, -.18f, Wave, Bloom},
+         {{Cross, Glide, Sweep, Knee, Glide, Flick, Cross, Kick}, 4, 1, Bloom, Wave}},
+        // Peach Radio
+        {{{Flick, Cross, Flick, Tap, Cross, Flick, Cross, Flick}, 0, 0, Base, Base},
+         {{Tap, Cross, Glide, Flick, Sweep, Glide, Kick, Tap}, 3, .24f, Cheek, Wave},
+         {{Sweep, Flick, Knee, Cross, Glide, Flick, Tap, Cross}, 2, 1, Halo, Bloom}},
+        // Velvet Sky
+        {{{Sweep, Glide, Sweep, Glide, Cross, Glide, Sweep, Glide}, 3, -.21f, Base, Base},
+         {{Cross, Glide, Flick, Sweep, Cross, Glide, Flick, Cross}, 0, 0, Gather, Sky},
+         {{Glide, Sweep, Flick, Glide, Knee, Cross, Sweep, Flick}, 3, -1, Sky, Bloom}},
+        // Bubble Rush
+        {{{Tap, Knee, Tap, Knee, Tap, Tap, Knee, Kick}, 0, 0, Base, Base},
+         {{Knee, Flick, Kick, Tap, Lock, Knee, Tap, Flick}, 2, .22f, Punch, Square},
+         {{Tap, Lock, Tap, Flick, Sweep, Knee, Kick, Tap}, 4, -1, Square, Punch}},
+        // Moon Taxi
+        {{{Cross, Glide, Sweep, Cross, Kick, Glide, Cross, Sweep}, 2, .16f, Base, Base},
+         {{Glide, Kick, Cross, Sweep, Knee, Flick, Tap, Cross}, 4, 1, Wheel, Wave},
+         {{Tap, Sweep, Cross, Knee, Glide, Kick, Lock, Sweep}, 3, -.24f, Gather, Wheel}},
+        // Pixel Picnic
+        {{{Lock, Tap, Lock, Cross, Lock, Lock, Tap, Lock}, 0, 0, Base, Base},
+         {{Cross, Lock, Glide, Tap, Lock, Knee, Tap, Kick}, 2, .25f, Square, Punch},
+         {{Tap, Lock, Kick, Lock, Tap, Cross, Knee, Lock}, 0, 0, Punch, Square}},
+        // Star Relay
+        {{{Knee, Flick, Knee, Flick, Cross, Knee, Kick, Flick}, 0, 0, Base, Base},
+         {{Sweep, Knee, Flick, Cross, Kick, Tap, Knee, Sweep}, 2, 1, Gather, Sky},
+         {{Flick, Kick, Knee, Glide, Sweep, Cross, Flick, Kick}, 4, -.23f, Sky, Burst}},
+        // Neon Comet
+        {{{Cross, Kick, Sweep, Kick, Cross, Knee, Glide, Sweep}, 5, -1, Base, Base},
+         {{Sweep, Lock, Cross, Knee, Kick, Lock, Sweep, Kick}, 0, 0, Slash, Punch},
+         {{Kick, Cross, Knee, Flick, Lock, Kick, Cross, Sweep}, 3, 1, Gather, Slash}},
+        // Supernova
+        {{{Knee, Kick, Cross, Knee, Flick, Sweep, Knee, Kick}, 4, 1, Base, Base},
+         {{Sweep, Knee, Glide, Cross, Lock, Tap, Kick, Flick}, 3, .22f, Burst, Gather},
+         {{Kick, Knee, Flick, Sweep, Kick, Knee, Flick, Lock}, 2, -1, Gather, Burst}},
     };
 
     const Phrase& phrase;
     int style;
-    float count, amount, lead;
+    float count, amount, lead, drive;
     float plant = 0, anchor = 0, support = 0, angle = 0, lift = 0, wind = 0;
     float moving = 0, accent = 0;
     Step step = Glide;
 
     WallDance(int song, const Reaction::Weave& w)
-        : phrase(phrases[std::clamp(song, 0, int(std::size(phrases)) - 1)]), style(song), count(w.count),
-          amount(w.amount), lead(w.lead) {
+        : phrase(
+              phrases[std::clamp(song, 0, int(std::size(phrases)) - 1)][std::max(0, w.phrase) % variations]),
+          style(song), count(w.count), amount(w.amount), lead(w.lead), drive(glm::clamp(w.drive, 0.f, 1.f)) {
         if (!amount)
             return;
         int index = int(count);
@@ -51,13 +88,14 @@ struct WallDance {
         }
         if (!phrase.pivot)
             return;
-        // Mirror the turn on the next pass. Move the pickup by one count
-        // so the opposite shoe can land before it bears the weight.
-        bool mirror = lead != (style % 2 ? 1.f : -1.f);
-        int start = mirror ? phrase.mirrored : phrase.pivot;
+        // Each new cycle on a longer recording starts on the opposite
+        // side. Put the turn on the other ankle one beat earlier/later.
+        int start = phrase.pivot;
+        if (w.phrase / variations % 2)
+            start += start == 5 ? -1 : 1;
         support = start % 2 ? 1.f : -1.f;
         float t = count - start;
-        float set = glm::smoothstep(-.93f, 0.f, t);
+        float set = amount * glm::smoothstep(-.93f, 0.f, t);
         plant = set * (1 - glm::smoothstep(2.f, 2.94f, t));
         // The support foot leaves one count after the body opens.
         // Keep it planted until its next unweighted step.
@@ -79,6 +117,13 @@ struct WallDance {
         if (!amount)
             return;
         auto blend = [&](float weight, glm::vec3 mark, float toe, float swivel) {
+            // Extend just the travelling shoe as the streak builds.
+            // The ankle on the floor and the tap landing never move.
+            if (mark.y > 0.f) {
+                mark.y *= .74f + .26f * drive;
+                mark.z *= .76f + .24f * drive;
+                mark.x = glm::mix(.073f, mark.x, .81f + .19f * drive);
+            }
             mark.x *= side;
             shoe.offset = glm::mix(shoe.offset, mark, weight);
             shoe.toe = glm::mix(shoe.toe, toe, weight);
@@ -181,5 +226,51 @@ struct WallDance {
             reach(.9f * arc(6.01f, 7.13f, 8.55f), {.178f, .143f, .032f});
             break;
         }
+
+        // Carry each phrase through the free hand. A soft curve in
+        // shoulder space connects the preparation to the next arm mark.
+        auto gesture = [&](Gesture cue, float weight) {
+            glm::vec3 mark;
+            switch (cue) {
+            case Halo:
+                mark = {.069f, .174f, .066f};
+                break;
+            case Wave:
+                mark = {.222f, .12f * std::sin(count * 1.57f - side), .051f};
+                break;
+            case Cheek:
+                mark = {.09f, .048f, .085f};
+                break;
+            case Bloom:
+                mark = {.218f, .104f, .067f};
+                break;
+            case Sky:
+                mark = side > 0 ? glm::vec3(.107f, .18f, .076f) : glm::vec3(.057f, -.041f, .112f);
+                break;
+            case Punch:
+                mark = {.132f, .028f + side * .113f * std::sin(count * 3.14159265f), .156f};
+                break;
+            case Wheel:
+                mark = {.126f, -.024f + side * .07f * std::sin(count * 3.14f), .167f};
+                break;
+            case Square:
+                mark = {.178f, side * .097f, .062f};
+                break;
+            case Gather:
+                mark = {.05f, -.044f, .135f};
+                break;
+            case Slash:
+                mark = {.222f, side * (.16f - .27f * glm::smoothstep(0.f, 1.f, weight)), .084f};
+                break;
+            case Burst:
+                mark = {.161f, .155f, .043f};
+                break;
+            default:
+                return;
+            }
+            reach(weight * (.69f + .29f * drive), mark);
+        };
+        gesture(phrase.entry, arc(.95f, 2.86f, 4.87f));
+        gesture(phrase.finish, arc(4.66f, 6.68f, 8.36f));
     }
 };

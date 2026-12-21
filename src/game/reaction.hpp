@@ -8,6 +8,8 @@ struct Reaction {
     struct Weave {
         float amount = 0, side = 0, low = 0, turn = 0;
         float count = 0, lead = 0; // Beats from the pickup and opening direction.
+        int phrase = 0, streak = 0;
+        float drive = 0, finish = 0;
     } weave;
     float gaze = 0, choice = 0, highFive = 0, perfect = 0, cheer = 0;
     int route = 0, previousRoute = 0;

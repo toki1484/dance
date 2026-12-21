@@ -16,7 +16,7 @@ struct Show : Highway {
         prismActive = prism;
         // Let the step flow into the next phrase without a second
         // automatic leap while the knees are straightening.
-        jump *= 1 - smoothstep(0.f, .20f, fx.weave.amount);
+        jump *= 1 - smoothstep(0.f, .20f, std::max(fx.weave.amount, fx.weave.finish));
     }
     struct Bounds {
         float left = 0, right = 0, top = 0, front = -100, clearance = 100;
@@ -101,12 +101,21 @@ struct Show : Highway {
         const float lead = placement.depth == 0 ? 13.f : placement.depth == 1 ? 21.f : 25.f;
         forward = mix(forward, std::max(forward, lead - bounds.front), wallFocus);
         across *= 1 - .68f * wallFocus * (1 - chorus);
+        // Save the last stretch of depth for the fourth clear. Approach
+        // the measured limit with both feet and the moving floor together.
+        const auto& w = fx.weave;
+        float hold = smoothstep(7.5f, 8.f, w.count) * (1 - smoothstep(9.7f, 10.85f, w.count));
+        float reserve = 4.5f * smoothstep(8.f, 8.85f, w.count);
+        forward = mix(forward, lead - bounds.front + scale * (2.5f * w.drive - reserve),
+                      std::max(w.amount, hold * (1 - chorus)));
+        forward = mix(forward, room, w.finish);
         float z = std::min(forward, room);
         float margin = std::max(z * .26f, -z * .08f);
         float x = across * drive * (wide ? 46.f + 10.f * chorus : 12.4f + 2.4f * chorus);
         // A little lateral travel on the beat. Most of the movement
         // comes from the dancer's feet and hips on the platform.
-        x = mix(x, fx.weave.side * (wide ? 9.f : 2.f), fx.weave.amount);
+        x = mix(x, w.side * (wide ? 9.f : 2.f) * (1.f + .85f * w.drive), w.amount);
+        x *= 1 - w.finish;
         if (!wide) {
             // An outstretched hand can be on either side of the moving body.
             // Project both edges, even on the way back to the centre.
@@ -378,9 +387,57 @@ struct Show : Highway {
         }
     }
 
+    // One comet per clear on each wrist. On the last accent they fan
+    // out to the sides and pass forward, away from the face and keys.
+    void weaveLights(Placement place) {
+        const auto& w = fx.weave;
+        if (w.drive <= 0 && w.finish <= 0)
+            return;
+        const vec3 centre = singerShift + vec3(0, place.y() + .55f * place.height(), place.z());
+        for (int side : {-1, 1}) {
+            vec3 hand = singerShift + palms[side > 0 ? 0 : 1];
+            for (int i = 0; i < 4; ++i) {
+                float strength = std::max(clamp(3 * w.drive - i, 0.f, 1.f), w.finish);
+                if (strength <= 0)
+                    continue;
+                Color tint = i >= 2 ? gold : (side < 0 ? ice : bloom);
+                float phase = beat * 2.4f + i * circleRad / 3;
+                auto path = [&](float t) {
+                    float a = phase - t * 2.5f;
+                    float r = 4.6f + t * 2.8f;
+                    vec3 orbit = hand + vec3(side * (2 + r * cosf(a)), r * sinf(a), 3 * cosf(a) - 7 * t);
+                    float spread = 1.06f - .5f * i;
+                    float radius = (wide ? 32.f : 22.f) + 2 * pulse - 11 * t;
+                    vec3 fan = centre + vec3(side * (7 + radius * cosf(spread)),
+                                             4 + radius * sinf(spread) - 8 * t, 12 - 23 * t);
+                    vec3 p = mix(orbit, fan, w.finish);
+                    p.z = std::min({p.z, maxDepth - 1, .46631f * (p.y + 63)});
+                    return p;
+                };
+                vec3 p = path(0);
+                for (int j = 0; j < 12; ++j) {
+                    vec3 q = path((j + 1) / 12.f);
+                    float edge = std::min({room(p).x, room(q).x, 50 - p.y, p.y + 20});
+                    float alpha = strength * (1 - j / 12.f) * smoothstep(0.f, 3.f, edge);
+                    auto& batch = std::abs(p.x - face.x) > 14 ? glow : lights;
+                    if (alpha > 0) {
+                        batch.line(p, q, .34f + .66f * alpha, rgba(tint, .74f * alpha));
+                        if (!j) {
+                            float size = .96f + w.finish * .95f;
+                            halo(batch, p, 3 * size, 3 * size, tint, .56f * alpha);
+                            sparkle(batch, p, size, snow, alpha);
+                        }
+                    }
+                    p = q;
+                }
+            }
+        }
+    }
+
     // Orbiting light trails wrap behind and in front of the skirt. The
     // camera and note timing never move with the performer.
     void lightShow(Placement place) {
+        weaveLights(place);
         if (chorus > .005f) {
             if (solo.turn > .005f)
                 turnRibbons(place);

@@ -11,16 +11,47 @@ class Duet {
         return u * u * (3 - 2 * u);
     }
 
+    // Land on the next downbeat, hold the pose and then clear the next
+    // cue. An imported refrain can follow the last wall immediately.
+    static void finishWeave(const Game& g, const Game::Weave& last, Reaction::Weave& w, ChorusMove& solo) {
+        double age = g.beat - last.judgedAt;
+        for (int beat = last.beat + 1; beat <= last.beat + 3; ++beat) {
+            if (!g.chorusAt(beat))
+                continue;
+            // Use the incoming lead hand and release it before a high five.
+            w.finish = ramp(age / .62) * (1 - ramp((w.count - 9.) / .5));
+            if (w.finish > 0) {
+                const auto upcoming = g.soloAt(beat);
+                solo.style = upcoming.style;
+                solo.hand = upcoming.hand;
+                solo.turn *= 1 - w.finish;
+                solo.angle *= 1 - w.finish;
+                solo.reach *= 1 - w.finish;
+                solo.pose += (1 - solo.pose) * w.finish;
+            }
+            return;
+        }
+        w.finish = ramp(age / .85) * (1 - ramp((w.count - 9.7) / 1.15));
+        if (w.finish > 0) {
+            // On the third pass return to the song's signature pose.
+            constexpr int offsets[] = {3, 7, 0};
+            const int song = g.localBpm > 0 ? g.localStyle : g.id;
+            solo.style = (song + offsets[w.phrase % std::size(offsets)]) % std::size(songs);
+            solo.hand = -w.lead;
+            solo.pose = w.finish;
+        }
+    }
+
     // A phrase takes its opening count and handedness from the chart.
-    // The four judgements never drive individual joints or pause the dance.
-    static Reaction::Weave weaveAt(const Game& g) {
-        auto first = std::lower_bound(g.weaves.begin(), g.weaves.end(), g.beat - 1.5,
+    // Judgements change the energy of a step, never its timing.
+    static Reaction::Weave weaveAt(const Game& g, ChorusMove& solo) {
+        auto first = std::lower_bound(g.weaves.begin(), g.weaves.end(), g.beat - 3,
                                       [](const Game::Weave& w, double b) { return w.beat < b; });
         if (first == g.weaves.end())
             return {};
         first -= (first - g.weaves.begin()) % 4;
         const float count = float(g.beat - first->beat + 2);
-        if (count <= 0 || count >= 9.5f)
+        if (count <= 0 || count >= 11 || g.weaves.end() - first < 4)
             return {};
 
         // One continuous side-to-side arc over eight counts. The hips
@@ -31,12 +62,28 @@ class Duet {
         // Let the knees spring back between the two bass accents.
         const float dip = ramp((count - 2) / 2) * (1 - ramp((count - 6) / 2));
         const float rebound = .5f - .5f * std::cos((count - 4) * circleRad / 2);
-        return {ramp((count - .95) / .95) * (1 - ramp((count - 8) / 1.5)),
-                side,
-                dip * (1 - .52f * rebound),
-                turn,
-                count,
-                float(first->side)};
+        Reaction::Weave w{ramp((count - .95) / .95) * (1 - ramp((count - 8) / 1.5)),
+                          side,
+                          dip * (1 - .52f * rebound),
+                          turn,
+                          count,
+                          float(first->side)};
+        w.phrase = int((first - g.weaves.begin()) / 4);
+        // Sample the last resolved cue on the song clock. The same frame
+        // can be drawn twice or held on pause without advancing the streak.
+        for (auto it = first; it != first + 4; ++it) {
+            if (it->judgedAt < 0 || it->judgedAt > g.beat)
+                break;
+            double age = g.beat - it->judgedAt;
+            float blend = ramp(age / .44);
+            w.drive = (w.streak + (it->streak - w.streak) * blend) / 3.f;
+            w.streak = it->streak;
+        }
+        if (w.streak == 4)
+            finishWeave(g, first[3], w, solo);
+        w.amount *= 1 - w.finish;
+        w.drive = std::min(1.f, w.drive) * w.amount;
+        return w;
     }
 
   public:
@@ -77,7 +124,8 @@ class Duet {
         r.chorus = g.chorusAt(g.beat);
         r.variant = g.variant;
         r.solo = g.soloAt(g.beat);
-        r.weave = weaveAt(g);
+        // Pose only the rendered singer. Palm judgement uses the chart.
+        r.weave = weaveAt(g, r.solo);
         r.previousRoute = g.previousRoute;
         r.routeMix = ramp((g.beat - g.chosenAt) / .7);
         if (g.gate < g.musicEnd)

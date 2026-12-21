@@ -202,6 +202,18 @@ struct DuetView : Volley {
         text.label(score, x, y, wide ? 3.08f : 2.64f, game.headGrade == 3 ? pink : gold);
     }
 
+    void weaveStreak(vec3 origin, float scale) {
+        for (int i = 0; i < 4; ++i) {
+            bool lit = i < fx.weave.streak;
+            vec3 p = origin + X * ((i - 1.5f) * 4.1f * scale);
+            diamond(front, p, 1.55f * scale, 1.55f * scale, lit ? 1.f : .37f, rgba(lit ? gold : iris));
+        }
+    }
+
+    // In the PC mirror the raised hands can reach the second prompt
+    // row. Use the free space below LIFE for the whole wall phrase.
+    float weaveHintX() const { return wide ? 77.f : 0.f; }
+
     void weaveHint(Dodge& wall, const Game::Weave& cue, bool safe, float t, float scale, float y) {
         const float x = manualLean == Game::conflict     ? 0.f
                         : manualLean                     ? float(manualLean)
@@ -217,30 +229,31 @@ struct DuetView : Volley {
                           : cue.step == 3 ? (left ? U"下げたまま左へ" : U"下げたまま右へ")
                                           : (left ? U"左で元の高さへ" : U"右で元の高さへ");
         text.jp(move, 0, y + .39f * scale, 3.88f * scale, safe ? Dodge::mint : white);
-        text.label(safe ? "SAFE" : std::to_string(cue.step) + " / 4", 32 * scale, y + .32f * scale,
-                   3.62f * scale, Dodge::mint);
+        text.label(safe ? "SAFE" : std::to_string(cue.step) + " / 4", 32 * scale, y + 1.85f * scale,
+                   3.28f * scale, Dodge::mint);
+        weaveStreak({32 * scale, y - 1.9f * scale, 0}, scale);
         const vec3 start(-18.f * scale, y - 3.61f * scale, 0);
-        front.line(start, start + X * 56.f * scale, .66f * scale, rgba(0x464878));
-        front.line(start, start + X * 56.f * scale * t, .83f * scale, rgba(safe ? Dodge::mint : gold));
+        front.line(start, start + X * 39.f * scale, .66f * scale, rgba(0x464878));
+        front.line(start, start + X * 39.f * scale * t, .83f * scale, rgba(safe ? Dodge::mint : gold));
 
         // Keep the new target visible for the full two beats. Put the last
         // judgement in the second row, then preview the next dance step.
-        const float yy = wide ? 52.15f : -64.f;
-        front.pill({0, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .95f));
+        const float xx = weaveHintX(), yy = wide ? 52.15f : -64.f;
+        front.pill({xx, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .95f));
         std::string keys = sideKey(cue.side);
         if (cue.low())
             keys += pad() ? "+DOWN" : " + S";
-        text.label(keys, -18.4f, yy, wide ? 2.55f : 2.16f, ice);
-        front.box({-8, yy, 0}, .35f, 3.4f, rgba(iris));
+        text.label(keys, xx - 18.4f, yy, wide ? 2.55f : 2.16f, ice);
+        front.box({xx - 8, yy, 0}, .35f, 3.4f, rgba(iris));
         if (game.beat - game.headAt < .67) {
-            wallGrade(9.1f, yy);
+            wallGrade(xx + 9.1f, yy);
             return;
         }
         const auto next = cue.step == 1   ? U"次は頭を下げる"
                           : cue.step == 2 ? (left ? U"次は下げたまま右へ" : U"次は下げたまま左へ")
                           : cue.step == 3 ? U"次は元の高さへ"
                                           : U"通り過ぎるまでキープ！";
-        text.jp(next, 9.1f, yy, wide ? 2.62f : 2.26f, snow);
+        text.jp(next, xx + 9.1f, yy, wide ? 2.62f : 2.26f, snow);
     }
 
     void dodgeHint(Dodge& wall, Game::Wall kind, bool safe, float t, float scale, float y) {
@@ -409,7 +422,10 @@ struct DuetView : Volley {
             tag(1, "FIVE", love);
         } else {
             const char* input = tracked ? "HEAD" : ps5() ? "L1 / R1" : pad() ? "LB / RB" : "Q / E";
-            tag(-1, g.route ? (g.route < 0 ? "LOVE" : "BEAT") : input, accent);
+            if (hit && g.lastWall == Game::Wall::Weave)
+                weaveStreak(point(-33), scale);
+            else
+                tag(-1, g.route ? (g.route < 0 ? "LOVE" : "BEAT") : input, accent);
             tag(1,
                 hit           ? (fail ? "" : "+") + std::to_string(g.headPoints)
                 : home        ? "CENTER"
@@ -463,10 +479,11 @@ struct DuetView : Volley {
         else if (g.gate < g.musicEnd)
             hint = tracked ? "HEAD   /   2 cm" : "LEAN    " + std::string(left) + "  /  " + right;
         if (!hint.empty()) {
+            float xx = fx.weave.count > 0 ? weaveHintX() : 0.f;
             float yy = wide ? 52.15f : -64.f;
             float h = wide ? 2.85f : 2.37f;
-            front.pill({0, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .9f));
-            text.label(hint, 0, yy, h,
+            front.pill({xx, yy, 0}, wide ? 61.f : 56.f, wide ? 6.1f : 5.6f, rgba(night, .9f));
+            text.label(hint, xx, yy, h,
                        caught                             ? gold
                        : highFive                         ? love
                        : fail                             ? pink

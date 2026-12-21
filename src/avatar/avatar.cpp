@@ -649,7 +649,7 @@ void Avatar::applyExpressions(float beat, float energy, float jump, const Reacti
     float gain = (1 - joy) / std::max(1.f, mouth);
     for (int k = Aa; k <= Oh; ++k)
         weights[k] *= gain;
-    float smile = std::max({wink, other, reaction.perfect, cute, reaction.solo.reach});
+    float smile = std::max({wink, other, reaction.perfect, cute, reaction.solo.reach, reaction.weave.finish});
     float rest = std::max(joy, 1 - mouth * gain);
     weights[OpenSmile] = joy + (morphs[OpenSmile].empty() ? 0 : .31f * smile * (rest - joy));
     weights[Smile] = (.42f + .55f * smile) * (1 - .66f * cool) * (rest - weights[OpenSmile]);
@@ -782,9 +782,9 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
     const auto& weave = reaction.weave;
     static_assert(std::size(WallDance::phrases) == std::size(songs));
     const WallDance dance(song, weave);
-    const float sway = weave.amount * weave.side;
+    const float sway = weave.amount * weave.side * (1.f + .22f * weave.drive);
     // Rock onto the other leg as the unweighted shoe leaves the floor.
-    const float rock = dance.moving * dance.accent * (1 - dance.plant);
+    const float rock = dance.moving * dance.accent * (1 - dance.plant) * (1.f + .25f * weave.drive);
     const float groove = weave.amount * weave.low;
     const float twist = weave.amount * weave.turn;
     const float five = reaction.highFive;
@@ -981,7 +981,7 @@ void Avatar::pose(float beat, int song, Placement placement, float energy, float
         // taps. Only open the knees gently as the weight shifts.
         leg.crossStep += .18f * s * groove + .17f * twist;
         if (dance.step == WallDance::Cross && dance.moving == s)
-            leg.crossStep += .19f * s * dance.accent * (1 - dance.plant);
+            leg.crossStep += .19f * s * dance.accent * (1 - dance.plant) * (1.f + .25f * weave.drive);
         leg.lift = mix(mix(move.lift, folded, air), float(i), cover);
         mat4 shoe = rot(move.swivel, Y) * rot(move.toe, X);
         if (folded * air > 0)

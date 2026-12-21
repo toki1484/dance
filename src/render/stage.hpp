@@ -558,7 +558,8 @@ struct Stage : DuetView {
         Placement placed = placement;
         // Increase apparent size as she steps in. Respect the studio
         // settings and leave headroom for the largest model preset.
-        placed.extraHeight = steps * (placed.size == 1 ? 1.f : 2.65f) * (placed.depth == 0 ? .56f : 1.f);
+        const float closeUp = std::max(steps, 2.7f * fx.weave.finish);
+        placed.extraHeight = closeUp * (placed.size == 1 ? 1.f : 2.65f) * (placed.depth == 0 ? .56f : 1.f);
         return placed;
     }
     float wallFocus = 0;

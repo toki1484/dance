@@ -265,6 +265,8 @@ struct Game {
     // Keep the complete phrase for the dancer even if a target was missed.
     struct Weave {
         int beat, side, step;
+        double judgedAt = -1;
+        int streak = 0; // Consecutive clears within this four-wall phrase.
         bool low() const { return step == 2 || step == 3; }
     };
     std::vector<Weave> weaves;
@@ -508,10 +510,15 @@ struct Game {
         award(headGrade, headPoints);
         const bool success = headGrade < 3;
         switch (lastWall) {
-        case Wall::Weave:
+        case Wall::Weave: {
+            auto& cue = weaves[nextWeave];
+            cue.judgedAt = beat;
+            const int previous = cue.step > 1 && nextWeave ? weaves[nextWeave - 1].streak : 0;
+            cue.streak = success ? previous + 1 : 0;
             ++nextWeave;
             weavesCleared += success;
             return;
+        }
         case Wall::Duck:
             ++nextDuck;
             if (success) {
