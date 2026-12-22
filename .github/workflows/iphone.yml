@@ -16,22 +16,27 @@ jobs:
       - name: Build for iPhone and Simulator
         run: |
           set -eo pipefail
+          trap 'echo "::error::Build validation failed at $LINENO ($BASH_COMMAND)"; find build-ios/Build/Products -maxdepth 3 -type f | head -n 25 | sed "s/^/::notice::/"' ERR
           xcodebuild -version
           for sdk in iphoneos iphonesimulator; do
-            if ! xcodebuild -quiet -project ios/OrbitPop.xcodeproj -scheme OrbitPop -configuration Release -derivedDataPath build-ios -sdk "$sdk" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee xcode.log; then
+            platform=iOS
+            if [ "$sdk" = iphonesimulator ]; then platform="iOS Simulator"; fi
+            if ! xcodebuild -quiet -project ios/OrbitPop.xcodeproj -scheme OrbitPop -configuration Release -derivedDataPath build-ios -sdk "$sdk" -destination "generic/platform=$platform" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee xcode.log; then
               { grep -E 'error:|fatal:|Undefined symbols|referenced from:' xcode.log || tail -n 12 xcode.log; } | sed -n '1,35s/^/::error::/p'
               exit 1
             fi
             app="build-ios/Build/Products/Release-$sdk/OrbitPop.app"
             test -x "$app/OrbitPop"
-            for file in Melo.vrm Seren.vrm Lumi.vrm type.png; do cmp "assets/$file" "$app/$file"; done
+            for file in Melo.vrm Seren.vrm Lumi.vrm type.png; do
+              cmp "assets/$file" "$app/$file" || { echo "::error::$sdk modified or omitted $file"; exit 1; }
+            done
             test "$(find "$app" -iname '*.vrm' | wc -l | xargs)" = 3
             test -z "$(find "$app" \( -iname '*XYNA*' -o -iname '*.zip' \) -print)"
           done
           mkdir Payload
           cp -R build-ios/Build/Products/Release-iphoneos/OrbitPop.app Payload/
           zip -q -r OrbitPop-3.0.0-iPhone-Unsigned.ipa Payload
-          shasum -a 256 *.ipa
+          echo "::notice::IPA $(shasum -a 256 *.ipa)"
       - name: Exercise menu, models, audio, pause and resume on an iPhone simulator
         run: |
           set -eo pipefail
