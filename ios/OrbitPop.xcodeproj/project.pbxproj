@@ -1,0 +1,355 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		2670EBB74F9C6C7D7252A1F3 /* OrbitPop.mm in Sources */ = {isa = PBXBuildFile; fileRef = FEBFED3FD88B6C9875438B38 /* OrbitPop.mm */; };
+		D52BFD46BA815FA5EC1ED363 /* OPAudio.mm in Sources */ = {isa = PBXBuildFile; fileRef = FC77414A98F3E708787EB7A8 /* OPAudio.mm */; };
+		492922FFC9421BDAAF6261A1 /* OPControls.mm in Sources */ = {isa = PBXBuildFile; fileRef = 4B06799E86B076133C429A3A /* OPControls.mm */; };
+		0E23AC07B722577E04DE3599 /* avatar.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B9FCBB93212B377B42698FC0 /* avatar.cpp */; };
+		21630ECECE55357D10A2BFE7 /* image.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46C9C3D47974762910F2C2A5 /* image.cpp */; };
+		4B9E62C3BE4C3D1D1C79280F /* local_chart.cpp in Sources */ = {isa = PBXBuildFile; fileRef = E721F75F559FBF3BF36A0A25 /* local_chart.cpp */; };
+		054A3DCD628FD9DC3056ABD4 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F5F791519182475C96E968EC /* UIKit.framework */; };
+		07F06DFD219AA5C5C5EF4AD8 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D15996FEF0A897BCD1CE4896 /* Foundation.framework */; };
+		4043D11503736593EB36C625 /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8A3214B8C53109E32D53EB38 /* CoreMotion.framework */; };
+		C5C1F2211971B5D0F7F5A1E0 /* GLKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21BE39703B2D1DDA7A7E4463 /* GLKit.framework */; };
+		E831C23FC27C2E1AEF9243B4 /* OpenGLES.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 727022AE88676036C3A2CD73 /* OpenGLES.framework */; };
+		FC77498E6A3F12B27BCB5EFD /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9FB613251C9FFC1B2BFC078E /* AVFoundation.framework */; };
+		08EDD0EE507229DD212FF405 /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 31A83066A77E821119281034 /* AudioToolbox.framework */; };
+		38BED5D76C8C8A289DB23025 /* AVFAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9BE95DBFDA57C8D51C5A1F9A /* AVFAudio.framework */; };
+		DE15503F63C37BFAF479A2C3 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BCBADBB0E910CDF1CA6B5ABE /* UniformTypeIdentifiers.framework */; };
+		B064A695A115A3C377CE5477 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A5A1E9E62C6077DC726C5DC7 /* QuartzCore.framework */; };
+		B1202C7A8238826DC782F5A0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 28AAD1477D5182D66D4B03B3 /* Assets.xcassets */; };
+		07CF70BFE685817771C4CB29 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 26B2A637F7DC4079D5AB78A5 /* PrivacyInfo.xcprivacy */; };
+		E0092AB2CEF97C54111D4EA3 /* Melo.vrm in Resources */ = {isa = PBXBuildFile; fileRef = 16E4E836168FD59774D65B78 /* Melo.vrm */; };
+		045BDA3D4FFC710675702FD6 /* Seren.vrm in Resources */ = {isa = PBXBuildFile; fileRef = 01894A2D7B25459D49682EAF /* Seren.vrm */; };
+		14FFF808172FFA4ED99A853A /* Lumi.vrm in Resources */ = {isa = PBXBuildFile; fileRef = CC00E6C1BB9280DD007FCC1E /* Lumi.vrm */; };
+		8326178F24D65153D55A25BB /* type.png in Resources */ = {isa = PBXBuildFile; fileRef = C23F3E4CC0BD55E649BAE375 /* type.png */; };
+		9F5CC645388E9390A6A1C486 /* licenses in Resources */ = {isa = PBXBuildFile; fileRef = A39EA9C72A98DE10375B0A35 /* licenses */; };
+		FF751EF4E840EF46C575F533 /* glm-COPYING.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2C69AF455F3B47E34E923816 /* glm-COPYING.txt */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		FEBFED3FD88B6C9875438B38 /* OrbitPop.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = "OrbitPop.mm"; sourceTree = "<group>"; };
+		FC77414A98F3E708787EB7A8 /* OPAudio.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = "OPAudio.mm"; sourceTree = "<group>"; };
+		4B06799E86B076133C429A3A /* OPControls.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = "OPControls.mm"; sourceTree = "<group>"; };
+		34276C00598EA36A9FBE829A /* OPAudio.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "OPAudio.h"; sourceTree = "<group>"; };
+		112FAF39CEEDEFE768E563B0 /* OPControls.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "OPControls.h"; sourceTree = "<group>"; };
+		B9FCBB93212B377B42698FC0 /* avatar.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = "avatar.cpp"; path = "../src/avatar/avatar.cpp"; sourceTree = "<group>"; };
+		46C9C3D47974762910F2C2A5 /* image.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = "image.cpp"; path = "../src/render/image.cpp"; sourceTree = "<group>"; };
+		E721F75F559FBF3BF36A0A25 /* local_chart.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = "local_chart.cpp"; path = "../src/audio/local_chart.cpp"; sourceTree = "<group>"; };
+		7B594B6DB375E1BF3F23CDD6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
+		28AAD1477D5182D66D4B03B3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
+		26B2A637F7DC4079D5AB78A5 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = "PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
+		16E4E836168FD59774D65B78 /* Melo.vrm */ = {isa = PBXFileReference; lastKnownFileType = file; name = "Melo.vrm"; path = "../assets/Melo.vrm"; sourceTree = "<group>"; };
+		01894A2D7B25459D49682EAF /* Seren.vrm */ = {isa = PBXFileReference; lastKnownFileType = file; name = "Seren.vrm"; path = "../assets/Seren.vrm"; sourceTree = "<group>"; };
+		CC00E6C1BB9280DD007FCC1E /* Lumi.vrm */ = {isa = PBXFileReference; lastKnownFileType = file; name = "Lumi.vrm"; path = "../assets/Lumi.vrm"; sourceTree = "<group>"; };
+		C23F3E4CC0BD55E649BAE375 /* type.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "type.png"; path = "../assets/type.png"; sourceTree = "<group>"; };
+		A39EA9C72A98DE10375B0A35 /* licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "licenses"; path = "../licenses"; sourceTree = "<group>"; };
+		2C69AF455F3B47E34E923816 /* glm-COPYING.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "glm-COPYING.txt"; path = "../third_party/MN1Kit/runtime/licenses/glm-COPYING.txt"; sourceTree = "<group>"; };
+		F5F791519182475C96E968EC /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "UIKit.framework"; path = "System/Library/Frameworks/UIKit.framework"; sourceTree = SDKROOT; };
+		D15996FEF0A897BCD1CE4896 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "Foundation.framework"; path = "System/Library/Frameworks/Foundation.framework"; sourceTree = SDKROOT; };
+		8A3214B8C53109E32D53EB38 /* CoreMotion.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "CoreMotion.framework"; path = "System/Library/Frameworks/CoreMotion.framework"; sourceTree = SDKROOT; };
+		21BE39703B2D1DDA7A7E4463 /* GLKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "GLKit.framework"; path = "System/Library/Frameworks/GLKit.framework"; sourceTree = SDKROOT; };
+		727022AE88676036C3A2CD73 /* OpenGLES.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "OpenGLES.framework"; path = "System/Library/Frameworks/OpenGLES.framework"; sourceTree = SDKROOT; };
+		9FB613251C9FFC1B2BFC078E /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "AVFoundation.framework"; path = "System/Library/Frameworks/AVFoundation.framework"; sourceTree = SDKROOT; };
+		31A83066A77E821119281034 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "AudioToolbox.framework"; path = "System/Library/Frameworks/AudioToolbox.framework"; sourceTree = SDKROOT; };
+		9BE95DBFDA57C8D51C5A1F9A /* AVFAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "AVFAudio.framework"; path = "System/Library/Frameworks/AVFAudio.framework"; sourceTree = SDKROOT; };
+		BCBADBB0E910CDF1CA6B5ABE /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "UniformTypeIdentifiers.framework"; path = "System/Library/Frameworks/UniformTypeIdentifiers.framework"; sourceTree = SDKROOT; };
+		A5A1E9E62C6077DC726C5DC7 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "QuartzCore.framework"; path = "System/Library/Frameworks/QuartzCore.framework"; sourceTree = SDKROOT; };
+		AA01A675A34911BAF1BC7EE5 /* OrbitPop.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OrbitPop.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AF39DD055C3EF8226FBE929D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+							054A3DCD628FD9DC3056ABD4 /* UIKit.framework in Frameworks */,
+							07F06DFD219AA5C5C5EF4AD8 /* Foundation.framework in Frameworks */,
+							4043D11503736593EB36C625 /* CoreMotion.framework in Frameworks */,
+							C5C1F2211971B5D0F7F5A1E0 /* GLKit.framework in Frameworks */,
+							E831C23FC27C2E1AEF9243B4 /* OpenGLES.framework in Frameworks */,
+							FC77498E6A3F12B27BCB5EFD /* AVFoundation.framework in Frameworks */,
+							08EDD0EE507229DD212FF405 /* AudioToolbox.framework in Frameworks */,
+							38BED5D76C8C8A289DB23025 /* AVFAudio.framework in Frameworks */,
+							DE15503F63C37BFAF479A2C3 /* UniformTypeIdentifiers.framework in Frameworks */,
+							B064A695A115A3C377CE5477 /* QuartzCore.framework in Frameworks */,
+						);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		97F2142CBB711918707B621E /* iPhone */ = {
+			isa = PBXGroup;
+			children = (
+							FEBFED3FD88B6C9875438B38 /* OrbitPop.mm */,
+							FC77414A98F3E708787EB7A8 /* OPAudio.mm */,
+							4B06799E86B076133C429A3A /* OPControls.mm */,
+							34276C00598EA36A9FBE829A /* OPAudio.h */,
+							112FAF39CEEDEFE768E563B0 /* OPControls.h */,
+							7B594B6DB375E1BF3F23CDD6 /* Info.plist */,
+							28AAD1477D5182D66D4B03B3 /* Assets.xcassets */,
+							26B2A637F7DC4079D5AB78A5 /* PrivacyInfo.xcprivacy */,
+						);
+			name = "iPhone";
+			sourceTree = "<group>";
+		};
+		EC3CACF22DAE4A3D6866F5BC /* Shared engine */ = {
+			isa = PBXGroup;
+			children = (
+							B9FCBB93212B377B42698FC0 /* avatar.cpp */,
+							46C9C3D47974762910F2C2A5 /* image.cpp */,
+							E721F75F559FBF3BF36A0A25 /* local_chart.cpp */,
+						);
+			name = "Shared engine";
+			sourceTree = "<group>";
+		};
+		1E204D8A92CFBD0A4D970C44 /* Stage assets */ = {
+			isa = PBXGroup;
+			children = (
+							16E4E836168FD59774D65B78 /* Melo.vrm */,
+							01894A2D7B25459D49682EAF /* Seren.vrm */,
+							CC00E6C1BB9280DD007FCC1E /* Lumi.vrm */,
+							C23F3E4CC0BD55E649BAE375 /* type.png */,
+							A39EA9C72A98DE10375B0A35 /* licenses */,
+							2C69AF455F3B47E34E923816 /* glm-COPYING.txt */,
+						);
+			name = "Stage assets";
+			sourceTree = "<group>";
+		};
+		326A649FD6CB5E28E51FF802 /* Frameworks and libraries */ = {
+			isa = PBXGroup;
+			children = (
+							F5F791519182475C96E968EC /* UIKit.framework */,
+							D15996FEF0A897BCD1CE4896 /* Foundation.framework */,
+							8A3214B8C53109E32D53EB38 /* CoreMotion.framework */,
+							21BE39703B2D1DDA7A7E4463 /* GLKit.framework */,
+							727022AE88676036C3A2CD73 /* OpenGLES.framework */,
+							9FB613251C9FFC1B2BFC078E /* AVFoundation.framework */,
+							31A83066A77E821119281034 /* AudioToolbox.framework */,
+							9BE95DBFDA57C8D51C5A1F9A /* AVFAudio.framework */,
+							BCBADBB0E910CDF1CA6B5ABE /* UniformTypeIdentifiers.framework */,
+							A5A1E9E62C6077DC726C5DC7 /* QuartzCore.framework */,
+						);
+			name = "Frameworks and libraries";
+			sourceTree = "<group>";
+		};
+		FE0A091FDBFB3E9C31B7A1BD /* Products */ = {
+			isa = PBXGroup;
+			children = (
+							AA01A675A34911BAF1BC7EE5 /* OrbitPop.app */,
+						);
+			name = "Products";
+			sourceTree = "<group>";
+		};
+		1CA24DC4FC22A1E5F45325B9 /* Orbit Pop */ = {
+			isa = PBXGroup;
+			children = (
+							97F2142CBB711918707B621E /* iPhone */,
+							EC3CACF22DAE4A3D6866F5BC /* Shared engine */,
+							1E204D8A92CFBD0A4D970C44 /* Stage assets */,
+							326A649FD6CB5E28E51FF802 /* Frameworks and libraries */,
+							FE0A091FDBFB3E9C31B7A1BD /* Products */,
+						);
+			name = "Orbit Pop";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		FC5CFA1117F1DDEC43C54D28 /* OrbitPop */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1813D9C188E78EDE1142BDE0 /* Build configuration list for PBXNativeTarget OrbitPop */;
+			buildPhases = (
+							2EB56BE3C2D93CDAB0C52E67 /* Sources */,
+							AF39DD055C3EF8226FBE929D /* Frameworks */,
+							87DF60DE337FB58864343E39 /* Resources */,
+						);
+			buildRules = ();
+			dependencies = ();
+			name = OrbitPop;
+			productName = OrbitPop;
+			productReference = AA01A675A34911BAF1BC7EE5 /* OrbitPop.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A2C37EF125A7E9061C28E18E /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					FC5CFA1117F1DDEC43C54D28 = {
+						CreatedOnToolsVersion = 16.0;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = B1AAEA74CBED167F1CF68BF1 /* Build configuration list for PBXProject OrbitPop */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = ja;
+			hasScannedForEncodings = 0;
+			knownRegions = (ja, Base, );
+			mainGroup = 1CA24DC4FC22A1E5F45325B9 /* Orbit Pop */;
+			productRefGroup = FE0A091FDBFB3E9C31B7A1BD /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+							FC5CFA1117F1DDEC43C54D28 /* OrbitPop */,
+						);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		87DF60DE337FB58864343E39 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+							B1202C7A8238826DC782F5A0 /* Assets.xcassets in Resources */,
+							07CF70BFE685817771C4CB29 /* PrivacyInfo.xcprivacy in Resources */,
+							E0092AB2CEF97C54111D4EA3 /* Melo.vrm in Resources */,
+							045BDA3D4FFC710675702FD6 /* Seren.vrm in Resources */,
+							14FFF808172FFA4ED99A853A /* Lumi.vrm in Resources */,
+							8326178F24D65153D55A25BB /* type.png in Resources */,
+							9F5CC645388E9390A6A1C486 /* licenses in Resources */,
+							FF751EF4E840EF46C575F533 /* glm-COPYING.txt in Resources */,
+						);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2EB56BE3C2D93CDAB0C52E67 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+							2670EBB74F9C6C7D7252A1F3 /* OrbitPop.mm in Sources */,
+							D52BFD46BA815FA5EC1ED363 /* OPAudio.mm in Sources */,
+							492922FFC9421BDAAF6261A1 /* OPControls.mm in Sources */,
+							0E23AC07B722577E04DE3599 /* avatar.cpp in Sources */,
+							21630ECECE55357D10A2BFE7 /* image.cpp in Sources */,
+							4B9E62C3BE4C3D1D1C79280F /* local_chart.cpp in Sources */,
+						);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		F4B4EDF459F5D7922BF52FDE /* PBXProject OrbitPop Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_BITCODE = NO;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_ENABLE_CPP_EXCEPTIONS = YES;
+				GCC_ENABLE_CPP_RTTI = YES;
+				GCC_ENABLE_OBJC_EXCEPTIONS = YES;
+				GCC_OPTIMIZATION_LEVEL = 1;
+				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "DEBUG=1", );
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			};
+			name = Debug;
+		};
+		9FC17FC41AD142D0D6D30749 /* PBXProject OrbitPop Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_BITCODE = NO;
+				ENABLE_NS_ASSERTIONS = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_ENABLE_CPP_EXCEPTIONS = YES;
+				GCC_ENABLE_CPP_RTTI = YES;
+				GCC_ENABLE_OBJC_EXCEPTIONS = YES;
+				GCC_OPTIMIZATION_LEVEL = 3;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		90E0BFAE327E98F59443A143 /* PBXNativeTarget OrbitPop Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "ORBIT_GLES=1", "GLES_SILENCE_DEPRECATION=1", );
+				HEADER_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../src", "$(SRCROOT)/../third_party", "$(SRCROOT)/../third_party/MN1Kit/runtime/vendor", );
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", );
+				MARKETING_VERSION = 3.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = jp.toki1484.OrbitPop;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1";
+			};
+			name = Debug;
+		};
+		8CDB83211BB6E62A494AFC45 /* PBXNativeTarget OrbitPop Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "ORBIT_GLES=1", "GLES_SILENCE_DEPRECATION=1", );
+				HEADER_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../src", "$(SRCROOT)/../third_party", "$(SRCROOT)/../third_party/MN1Kit/runtime/vendor", );
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", );
+				MARKETING_VERSION = 3.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = jp.toki1484.OrbitPop;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B1AAEA74CBED167F1CF68BF1 /* Build configuration list for PBXProject OrbitPop */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+							F4B4EDF459F5D7922BF52FDE /* PBXProject OrbitPop Debug */,
+							9FC17FC41AD142D0D6D30749 /* PBXProject OrbitPop Release */,
+						);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1813D9C188E78EDE1142BDE0 /* Build configuration list for PBXNativeTarget OrbitPop */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+							90E0BFAE327E98F59443A143 /* PBXNativeTarget OrbitPop Debug */,
+							8CDB83211BB6E62A494AFC45 /* PBXNativeTarget OrbitPop Release */,
+						);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A2C37EF125A7E9061C28E18E /* Project object */;
+}

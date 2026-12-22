@@ -1,5 +1,11 @@
 #pragma once
+#if !defined(ORBIT_GLES)
 #include <glad/gl.h>
+#elif defined(__APPLE__)
+#include <OpenGLES/ES3/gl.h>
+#else
+#include <GLES3/gl3.h>
+#endif
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -66,18 +72,31 @@ struct Batch {
         if (!candidate)
             throw std::runtime_error("GPU texture allocation failed");
         glBindTexture(GL_TEXTURE_2D, candidate);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.get());
-        glGenerateMipmap(GL_TEXTURE_2D);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        // Check the allocation as well as the 1x1 end of the mip chain before
-        // the owning avatar can commit this texture.
-        GLint base = 0, last = 0, mip = 0;
+        GLint mip = 0;
         for (int extent = std::max(w, h); extent > 1; extent /= 2)
             ++mip;
+#ifdef ORBIT_GLES
+        // GLES 3.0 has no glGetTexLevelParameteriv. Allocate and verify
+        // the entire immutable chain, then populate its first level.
+        glTexStorage2D(GL_TEXTURE_2D, mip + 1, GL_RGBA8, w, h);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.get());
+#else
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.get());
+#endif
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+#ifdef ORBIT_GLES
+        GLint levels = 0;
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_IMMUTABLE_LEVELS, &levels);
+        const bool allocated = levels == mip + 1;
+#else
+        GLint base = 0, last = 0;
         glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &base);
         glGetTexLevelParameteriv(GL_TEXTURE_2D, mip, GL_TEXTURE_WIDTH, &last);
+        const bool allocated = base == w && last == 1;
+#endif
         glBindTexture(GL_TEXTURE_2D, previous);
-        if (glGetError() != GL_NO_ERROR || base != w || last != 1) {
+        if (glGetError() != GL_NO_ERROR || !allocated) {
             glDeleteTextures(1, &candidate);
             throw std::runtime_error("GPU texture or mipmap upload failed");
         }
@@ -177,20 +196,27 @@ struct Renderer {
     GLuint program = glCreateProgram(), vao, vbo;
     void shader(GLenum kind, const char* code) {
         auto s = glCreateShader(kind);
-        glShaderSource(s, 1, &code, nullptr);
+#ifdef ORBIT_GLES
+        const char* header = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
+#else
+        const char* header = "#version 330 core\n";
+#endif
+        const char* source[] = {header, code};
+        glShaderSource(s, 2, source, nullptr);
         glCompileShader(s);
         GLint ok;
         glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
         if (!ok) {
             char msg[2048];
             glGetShaderInfoLog(s, sizeof msg, nullptr, msg);
+            glDeleteShader(s);
             throw std::runtime_error(msg);
         }
         glAttachShader(program, s);
         glDeleteShader(s);
     }
     Renderer() {
-        shader(GL_VERTEX_SHADER, R"(#version 330 core
+        shader(GL_VERTEX_SHADER, R"(
 layout(location=0) in vec3 p;
 layout(location=1) in vec3 n;
 layout(location=2) in vec2 tex;
@@ -203,6 +229,9 @@ uniform bool ink;
 out vec2 uv;
 out vec4 color;
 out vec3 normal;
+#ifdef GL_ES
+out vec2 margins;
+#endif
 void main(){
  vec3 world=p+offsetMM;
  vec3 pos=world;
@@ -211,11 +240,16 @@ void main(){
  // Use millimetres about the panel for the artist-only depth test. This
  // preserves projection X, Y and W while resolving very close costume layers.
  if(singer && panel[2][3]<-.5) gl_Position.z=-pos.z;
- gl_ClipDistance[0]=frontLimit-world.z;
- gl_ClipDistance[1]=.46631*(world.y+68.04)-world.z;
+ vec2 clip=vec2(frontLimit,.46631*(world.y+68.04))-world.z;
+#ifdef GL_ES
+ margins=clip;
+#else
+ gl_ClipDistance[0]=clip.x;
+ gl_ClipDistance[1]=clip.y;
+#endif
  normal=n;uv=tex;color=col;
 })");
-        shader(GL_FRAGMENT_SHADER, R"(#version 330 core
+        shader(GL_FRAGMENT_SHADER, R"(
 in vec2 uv;
 in vec4 color;
 in vec3 normal;
@@ -225,7 +259,14 @@ uniform int surface;
 uniform bool emissive;
 uniform bool ink;
 out vec4 frag;
+#ifdef GL_ES
+in vec2 margins;
+#endif
 void main(){
+#ifdef GL_ES
+ // No user clipping planes on ES 3.0. Test the same distances per fragment.
+ if(min(margins.x,margins.y)<0.)discard;
+#endif
  frag=color;
  if(textured)frag*=texture(imageTex,uv);
  else if(uv.x>2.5){
@@ -300,14 +341,18 @@ void main(){
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glDisable(GL_CULL_FACE);
         glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_FRAMEBUFFER_SRGB);
         glDepthFunc(GL_LESS);
+#ifdef ORBIT_GLES
+        glClearDepthf(1);
+#else
+        glDisable(GL_FRAMEBUFFER_SRGB);
         glClearDepth(1);
+        glEnable(GL_CLIP_DISTANCE0);
+        glEnable(GL_CLIP_DISTANCE1);
+#endif
         glBlendEquation(GL_FUNC_ADD);
         glEnable(GL_BLEND);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
-        glEnable(GL_CLIP_DISTANCE0);
-        glEnable(GL_CLIP_DISTANCE1);
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
         glClearColor(.013f, .018f, .06f, 1);
@@ -327,11 +372,11 @@ void main(){
         glBufferData(GL_ARRAY_BUFFER, b.vertices.size() * sizeof(Vertex), b.vertices.data(), GL_STREAM_DRAW);
         glDrawArrays(GL_TRIANGLES, 0, b.vertices.size());
     }
-    void drawMesh(const Batch& b, GLint vertex, size_t index, bool outline) {
+    void drawMesh(const Batch& b, size_t index, bool outline) {
         material(b, false);
         auto draw = [&] {
             auto offset = reinterpret_cast<const void*>(index * sizeof(unsigned));
-            glDrawElementsBaseVertex(GL_TRIANGLES, GLsizei(b.indices.size()), GL_UNSIGNED_INT, offset, vertex);
+            glDrawElements(GL_TRIANGLES, GLsizei(b.indices.size()), GL_UNSIGNED_INT, offset);
         };
         if (outline) {
             glUniform1i(glGetUniformLocation(program, "ink"), 1);

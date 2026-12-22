@@ -38,8 +38,8 @@ struct Stage : DuetView {
         unsigned ending = game.route < 0 ? loveMedal : game.route > 0 ? beatMedal : 0;
         return album.earn(game.id, localKey(), ending | (game.starClear() ? starMedal : 0));
     }
-    Stage() {
-        auto file = readFile("assets/type.png");
+    explicit Stage(const std::filesystem::path& atlas = "assets/type.png") {
+        auto file = readFile(atlas);
         text.upload(file.data(), int(file.size()), true);
         topText.texture = eyeLetters.texture = text.texture;
     }
@@ -661,6 +661,9 @@ struct Stage : DuetView {
             flourish(beat * .47f, .86f);
         if (xyna && (studio || (mode == Menu && !wide)))
             text.label("XYNA   /   REMmaple", 0, studio ? -29.4f : 44.5f, wide ? 2.7f : 1.9f, snow);
+        // The phone has native controls around the live model.
+        if (phoneControls() && mode != Playing)
+            return;
         if (studio)
             studioCard();
         else if (mode == Menu)
@@ -691,7 +694,7 @@ struct Stage : DuetView {
             }
             palmShow();
             playStats();
-            if (paused) {
+            if (paused && !phoneControls()) {
                 overlay.box({0, 0, 0}, half() * 2, 140, rgba(0x070819, .73f));
                 overlay.pill({0, 0, 0}, 57, 34, rgba(iris), 3);
                 overlay.pill({0, 0, 0}, 56.5f, 33.5f, rgba(night), 3);
@@ -751,7 +754,9 @@ struct Stage : DuetView {
         glDisable(GL_BLEND);
         glBindVertexArray(0);
         glUseProgram(0);
+#ifndef ORBIT_GLES
         glDisable(GL_CLIP_DISTANCE0);
         glDisable(GL_CLIP_DISTANCE1);
+#endif
     }
 };

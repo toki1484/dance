@@ -1,0 +1,42 @@
+name: iPhone
+on:
+  push:
+    branches: [v3]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build for iPhone and Simulator
+        run: |
+          set -eo pipefail
+          xcodebuild -version
+          for sdk in iphoneos iphonesimulator; do
+            xcodebuild -quiet -project ios/OrbitPop.xcodeproj -scheme OrbitPop -configuration Release -derivedDataPath build-ios -sdk "$sdk" CODE_SIGNING_ALLOWED=NO build
+            app="build-ios/Build/Products/Release-$sdk/OrbitPop.app"
+            test -x "$app/OrbitPop"
+            for file in Melo.vrm Seren.vrm Lumi.vrm type.png; do cmp "assets/$file" "$app/$file"; done
+            test "$(find "$app" -iname '*.vrm' | wc -l | xargs)" = 3
+            test -z "$(find "$app" \( -iname '*XYNA*' -o -iname '*.zip' \) -print)"
+          done
+          mkdir Payload
+          cp -R build-ios/Build/Products/Release-iphoneos/OrbitPop.app Payload/
+          zip -q -r OrbitPop-3.0.0-iPhone-Unsigned.ipa Payload
+          shasum -a 256 *.ipa
+      - name: Exercise menu, models, audio, pause and resume on an iPhone simulator
+        run: bash ios/check-simulator.sh
+      - name: Save simulator screenshots and build
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iPhone
+          path: |
+            *.ipa
+            checks/*.png
+            checks/*.txt

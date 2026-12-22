@@ -228,7 +228,12 @@ struct DuetView : Volley {
                           : cue.step == 2 ? (left ? U"左で頭を下げる" : U"右で頭を下げる")
                           : cue.step == 3 ? (left ? U"下げたまま左へ" : U"下げたまま右へ")
                                           : (left ? U"左で元の高さへ" : U"右で元の高さへ");
-        text.jp(move, 0, y + .39f * scale, 3.88f * scale, safe ? Dodge::mint : white);
+        if (phoneControls()) {
+            std::string dir = left ? "LEFT" : "RIGHT";
+            text.label(dir + (cue.low() ? " + DOWN" : ""), 0, y + .39f * scale, 3.88f * scale,
+                       safe ? Dodge::mint : white);
+        } else
+            text.jp(move, 0, y + .39f * scale, 3.88f * scale, safe ? Dodge::mint : white);
         text.label(safe ? "SAFE" : std::to_string(cue.step) + " / 4", 32 * scale, y + 1.85f * scale,
                    3.28f * scale, Dodge::mint);
         weaveStreak({32 * scale, y - 1.9f * scale, 0}, scale);
@@ -243,6 +248,8 @@ struct DuetView : Volley {
         std::string keys = sideKey(cue.side);
         if (cue.low())
             keys += pad() ? "+DOWN" : " + S";
+        if (phoneControls())
+            keys = controls == Controls::Auto ? "AUTO" : "TILT";
         text.label(keys, xx - 18.4f, yy, wide ? 2.55f : 2.16f, ice);
         front.box({xx - 8, yy, 0}, .35f, 3.4f, rgba(iris));
         if (game.beat - game.headAt < .67) {
@@ -253,7 +260,14 @@ struct DuetView : Volley {
                           : cue.step == 2 ? (left ? U"次は下げたまま右へ" : U"次は下げたまま左へ")
                           : cue.step == 3 ? U"次は元の高さへ"
                                           : U"通り過ぎるまでキープ！";
-        text.jp(next, xx + 9.1f, yy, wide ? 2.62f : 2.26f, snow);
+        if (phoneControls()) {
+            const char* nextMove = cue.step == 1   ? "NEXT  DOWN"
+                                   : cue.step == 2 ? (left ? "NEXT  RIGHT" : "NEXT  LEFT")
+                                   : cue.step == 3 ? "NEXT  UP"
+                                                   : "HOLD";
+            text.label(nextMove, xx + 9.1f, yy, 2.26f, snow);
+        } else
+            text.jp(next, xx + 9.1f, yy, wide ? 2.62f : 2.26f, snow);
     }
 
     void dodgeHint(Dodge& wall, Game::Wall kind, bool safe, float t, float scale, float y) {
@@ -271,7 +285,15 @@ struct DuetView : Volley {
                          : buttons  ? U"左か右を押す"
                                     : U"頭を左か右へ";
         panel(0, y, 90 * scale, 10.1f * scale, safe ? Dodge::mint : Dodge::red);
-        text.jp(msg, 0, y + .39f * scale, 3.74f * scale, accent);
+        if (phoneControls())
+            text.label(controls == Controls::Auto ? "AUTO"
+                       : safe                     ? "HOLD"
+                       : duck                     ? "TILT DOWN"
+                       : vertical || home         ? "RETURN"
+                                                  : "TILT",
+                       0, y + .39f * scale, 3.74f * scale, accent);
+        else
+            text.jp(msg, 0, y + .39f * scale, 3.74f * scale, accent);
         const float yy = wide ? 52.15f : -64.f;
         if (vertical) {
             const int step = duck ? 1 : 2;
@@ -290,6 +312,11 @@ struct DuetView : Volley {
                                         : U"頭を元の高さに戻す";
             if (game.beat - game.headAt < .67)
                 wallGrade(0, yy);
+            else if (phoneControls())
+                text.label(controls == Controls::Auto ? "AUTO"
+                           : duck                     ? "TILT DOWN"
+                                                      : "RETURN",
+                           0, yy, 2.37f, accent);
             else
                 text.jp(hint, 0, yy, wide ? 2.68f : 2.27f, accent);
         } else {
@@ -421,7 +448,12 @@ struct DuetView : Volley {
             tag(-1, "HIGH", love);
             tag(1, "FIVE", love);
         } else {
-            const char* input = tracked ? "HEAD" : ps5() ? "L1 / R1" : pad() ? "LB / RB" : "Q / E";
+            const char* input = controls == Controls::Auto   ? "AUTO"
+                                : controls == Controls::Tilt ? "TILT"
+                                : tracked                    ? "HEAD"
+                                : ps5()                      ? "L1 / R1"
+                                : pad()                      ? "LB / RB"
+                                                             : "Q / E";
             if (hit && g.lastWall == Game::Wall::Weave)
                 weaveStreak(point(-33), scale);
             else
@@ -477,7 +509,10 @@ struct DuetView : Volley {
         else if (g.route)
             hint = prismActive ? "PRISM LIVE" : "LINK  x " + std::to_string(g.links);
         else if (g.gate < g.musicEnd)
-            hint = tracked ? "HEAD   /   2 cm" : "LEAN    " + std::string(left) + "  /  " + right;
+            hint = controls == Controls::Auto   ? "AUTO"
+                   : controls == Controls::Tilt ? "TILT   /   LEFT   RIGHT"
+                   : tracked                    ? "HEAD   /   2 cm"
+                                                : "LEAN    " + std::string(left) + "  /  " + right;
         if (!hint.empty()) {
             float xx = fx.weave.count > 0 ? weaveHintX() : 0.f;
             float yy = wide ? 52.15f : -64.f;

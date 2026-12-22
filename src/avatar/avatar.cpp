@@ -96,14 +96,18 @@ void Avatar::load(std::filesystem::path path) {
     // Leave the current dancer intact on an unsupported or incomplete file.
     Avatar next;
     next.parse(path);
+#ifdef ORBIT_GLES
+    next.prepareGeometry();
+#else
     // Untextured CPU-only rig tests have no OpenGL context.
     if (GLAD_GL_VERSION_3_3)
         next.prepareGeometry();
+#endif
     *this = std::move(next);
 }
 
-// One VAO and two buffers per model. Indices stay local to each material
-// primitive, so drawing a part only needs its vertex and index offsets.
+// One VAO and two buffers per model. Rebase the local indices once after
+// parsing so both GL and ES can draw every part without base-vertex support.
 void Avatar::prepareGeometry() {
     beginAssetUpload();
     geometry = std::make_unique<Geometry>();
@@ -115,7 +119,10 @@ void Avatar::prepareGeometry() {
         throw std::runtime_error("GPU mesh allocation failed");
 
     GLsizeiptr vertexBytes = 0, indexBytes = 0;
-    for (const auto& part : parts) {
+    for (auto& part : parts) {
+        const unsigned base = unsigned(vertexBytes / sizeof(Vertex));
+        for (auto& index : part.batch.indices)
+            index += base;
         vertexBytes += part.batch.vertices.size() * sizeof(Vertex);
         indexBytes += part.batch.indices.size() * sizeof(unsigned);
     }
@@ -167,11 +174,9 @@ void Avatar::draw(Renderer& renderer, bool outline) const {
     if (!geometry)
         return;
     glBindVertexArray(geometry->vao);
-    GLint vertex = 0;
     size_t index = 0;
     for (const auto& part : parts) {
-        renderer.drawMesh(part.batch, vertex, index, outline);
-        vertex += GLint(part.batch.vertices.size());
+        renderer.drawMesh(part.batch, index, outline);
         index += part.batch.indices.size();
     }
     glBindVertexArray(renderer.vao);

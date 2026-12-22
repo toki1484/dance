@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(OrbitPop VERSION 2.11.0 LANGUAGES CXX)
+project(OrbitPop VERSION 3.0.0 LANGUAGES CXX)
 
 include(CTest)
 option(MN1_BUILD_SAMPLE "Bundle the MN1 diagnostic beside the game" ON)

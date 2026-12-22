@@ -1,11 +1,12 @@
 #pragma once
 #include "concert.hpp"
 
-enum class Controls { Keyboard, XInput, DualSense };
+enum class Controls { Keyboard, XInput, DualSense, Auto, Tilt };
 
 struct Highway : Concert {
     Controls controls = Controls::Keyboard;
-    bool pad() const { return controls != Controls::Keyboard; }
+    bool phoneControls() const { return controls == Controls::Auto || controls == Controls::Tilt; }
+    bool pad() const { return controls == Controls::XInput || controls == Controls::DualSense; }
     bool ps5() const { return controls == Controls::DualSense; }
     // Match the physical order of the four face buttons. The same geometry
     // is used for menu prompts, the help card and the tilted 3D keys.
@@ -37,8 +38,10 @@ struct Highway : Concert {
         if (ps5())
             symbol(lane, p, size, light ? night : symbols[lane]);
         else
-            text.label(std::string(1, (pad() ? "XAYB" : "DFJK")[lane]), p.x, p.y, size, light ? night : snow,
-                       p.z);
+            text.label(std::string(1, (phoneControls() ? "1234"
+                                       : pad()         ? "XAYB"
+                                                       : "DFJK")[lane]),
+                       p.x, p.y, size, light ? night : snow, p.z);
     }
     const Color lanes[4] = {0x65eaff, 0xa1adff, 0xf993ff, 0x7affda};
     vec3 point(float lane, float t) const {
@@ -96,7 +99,7 @@ struct Highway : Concert {
                 v.z += (v.y - centerY) * Flight::capTilt;
             }
         };
-        float width = wide ? 13.6f : 9.f;
+        float width = wide || phoneControls() ? 13.6f : 9.f;
         size_t base = front.vertices.size();
         front.pill(q - Y * .64f - Z * .70f, width, wide ? 8.7f : 6.1f, rgba(hue, .85f), 1.3f);
         tilt(front, base, q.y - .64f);
