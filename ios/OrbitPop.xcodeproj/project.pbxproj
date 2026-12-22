@@ -28,7 +28,6 @@
 		E0092AB2CEF97C54111D4EA3 /* Melo.vrm in Resources */ = {isa = PBXBuildFile; fileRef = 16E4E836168FD59774D65B78 /* Melo.vrm */; };
 		045BDA3D4FFC710675702FD6 /* Seren.vrm in Resources */ = {isa = PBXBuildFile; fileRef = 01894A2D7B25459D49682EAF /* Seren.vrm */; };
 		14FFF808172FFA4ED99A853A /* Lumi.vrm in Resources */ = {isa = PBXBuildFile; fileRef = CC00E6C1BB9280DD007FCC1E /* Lumi.vrm */; };
-		8326178F24D65153D55A25BB /* type.png in Resources */ = {isa = PBXBuildFile; fileRef = C23F3E4CC0BD55E649BAE375 /* type.png */; };
 		9F5CC645388E9390A6A1C486 /* licenses in Resources */ = {isa = PBXBuildFile; fileRef = A39EA9C72A98DE10375B0A35 /* licenses */; };
 		FF751EF4E840EF46C575F533 /* glm-COPYING.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2C69AF455F3B47E34E923816 /* glm-COPYING.txt */; };
 /* End PBXBuildFile section */
@@ -173,6 +172,7 @@
 							2EB56BE3C2D93CDAB0C52E67 /* Sources */,
 							AF39DD055C3EF8226FBE929D /* Frameworks */,
 							87DF60DE337FB58864343E39 /* Resources */,
+							7722713BC267CBA01A3F04B1 /* Copy unmodified font atlas */,
 						);
 			buildRules = ();
 			dependencies = ();
@@ -221,13 +221,26 @@
 							E0092AB2CEF97C54111D4EA3 /* Melo.vrm in Resources */,
 							045BDA3D4FFC710675702FD6 /* Seren.vrm in Resources */,
 							14FFF808172FFA4ED99A853A /* Lumi.vrm in Resources */,
-							8326178F24D65153D55A25BB /* type.png in Resources */,
 							9F5CC645388E9390A6A1C486 /* licenses in Resources */,
 							FF751EF4E840EF46C575F533 /* glm-COPYING.txt in Resources */,
 						);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		7722713BC267CBA01A3F04B1 /* Copy unmodified font atlas */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(SRCROOT)/../assets/type.png",);
+			name = "Copy unmodified font atlas";
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/type.png",);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/cp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		2EB56BE3C2D93CDAB0C52E67 /* Sources */ = {
@@ -302,7 +315,6 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				COMPRESS_PNG_FILES = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "ORBIT_GLES=1", "GLES_SILENCE_DEPRECATION=1", );
 				HEADER_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../src", "$(SRCROOT)/../third_party", "$(SRCROOT)/../third_party/MN1Kit/runtime/vendor", );
 				INFOPLIST_FILE = Info.plist;
@@ -321,7 +333,6 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				COMPRESS_PNG_FILES = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "ORBIT_GLES=1", "GLES_SILENCE_DEPRECATION=1", );
 				HEADER_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../src", "$(SRCROOT)/../third_party", "$(SRCROOT)/../third_party/MN1Kit/runtime/vendor", );
 				INFOPLIST_FILE = Info.plist;
