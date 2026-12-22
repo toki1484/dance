@@ -22,6 +22,7 @@
 		38BED5D76C8C8A289DB23025 /* AVFAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9BE95DBFDA57C8D51C5A1F9A /* AVFAudio.framework */; };
 		DE15503F63C37BFAF479A2C3 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BCBADBB0E910CDF1CA6B5ABE /* UniformTypeIdentifiers.framework */; };
 		B064A695A115A3C377CE5477 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A5A1E9E62C6077DC726C5DC7 /* QuartzCore.framework */; };
+		92A50DB4F8D7F9AA3D4D06FC /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 30D4091BCC8AAE0031129051 /* CoreGraphics.framework */; };
 		B1202C7A8238826DC782F5A0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 28AAD1477D5182D66D4B03B3 /* Assets.xcassets */; };
 		07CF70BFE685817771C4CB29 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 26B2A637F7DC4079D5AB78A5 /* PrivacyInfo.xcprivacy */; };
 		E0092AB2CEF97C54111D4EA3 /* Melo.vrm in Resources */ = {isa = PBXBuildFile; fileRef = 16E4E836168FD59774D65B78 /* Melo.vrm */; };
@@ -60,6 +61,7 @@
 		9BE95DBFDA57C8D51C5A1F9A /* AVFAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "AVFAudio.framework"; path = "System/Library/Frameworks/AVFAudio.framework"; sourceTree = SDKROOT; };
 		BCBADBB0E910CDF1CA6B5ABE /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "UniformTypeIdentifiers.framework"; path = "System/Library/Frameworks/UniformTypeIdentifiers.framework"; sourceTree = SDKROOT; };
 		A5A1E9E62C6077DC726C5DC7 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "QuartzCore.framework"; path = "System/Library/Frameworks/QuartzCore.framework"; sourceTree = SDKROOT; };
+		30D4091BCC8AAE0031129051 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "CoreGraphics.framework"; path = "System/Library/Frameworks/CoreGraphics.framework"; sourceTree = SDKROOT; };
 		AA01A675A34911BAF1BC7EE5 /* OrbitPop.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OrbitPop.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -78,6 +80,7 @@
 							38BED5D76C8C8A289DB23025 /* AVFAudio.framework in Frameworks */,
 							DE15503F63C37BFAF479A2C3 /* UniformTypeIdentifiers.framework in Frameworks */,
 							B064A695A115A3C377CE5477 /* QuartzCore.framework in Frameworks */,
+							92A50DB4F8D7F9AA3D4D06FC /* CoreGraphics.framework in Frameworks */,
 						);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -135,6 +138,7 @@
 							9BE95DBFDA57C8D51C5A1F9A /* AVFAudio.framework */,
 							BCBADBB0E910CDF1CA6B5ABE /* UniformTypeIdentifiers.framework */,
 							A5A1E9E62C6077DC726C5DC7 /* QuartzCore.framework */,
+							30D4091BCC8AAE0031129051 /* CoreGraphics.framework */,
 						);
 			name = "Frameworks and libraries";
 			sourceTree = "<group>";

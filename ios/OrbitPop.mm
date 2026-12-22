@@ -158,6 +158,7 @@ mat4 projection(bool menu, float aspect) {
     } catch (const std::exception& error) {
         NSLog(@"Draw failed: %s", error.what());
         [_clock invalidate];
+        _clock = nil;
         [_music stop];
         [_motion stopDeviceMotionUpdates];
         UIApplication.sharedApplication.idleTimerDisabled = NO;

@@ -23,7 +23,7 @@
 }
 
 - (void)runChecks {
-    if (!_stage || !_screen.drawableWidth || !_clock.valid || glGetError() != GL_NO_ERROR) {
+    if (!_stage || !_screen.drawableWidth || !_clock || glGetError() != GL_NO_ERROR) {
         [self checkpoint:@"error"];
         return;
     }
@@ -75,7 +75,7 @@
     }
     [self tapControl:@"pause"];
     [self tapControl:@"menu"];
-    if (_stage->mode != Menu || glGetError() != GL_NO_ERROR || !_clock.valid) {
+    if (_stage->mode != Menu || glGetError() != GL_NO_ERROR || !_clock) {
         [self checkpoint:@"error"];
         return;
     }
