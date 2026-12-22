@@ -18,7 +18,10 @@ jobs:
           set -eo pipefail
           xcodebuild -version
           for sdk in iphoneos iphonesimulator; do
-            xcodebuild -quiet -project ios/OrbitPop.xcodeproj -scheme OrbitPop -configuration Release -derivedDataPath build-ios -sdk "$sdk" CODE_SIGNING_ALLOWED=NO build
+            if ! xcodebuild -quiet -project ios/OrbitPop.xcodeproj -scheme OrbitPop -configuration Release -derivedDataPath build-ios -sdk "$sdk" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee xcode.log; then
+              { grep -E 'error:|fatal:|Undefined symbols|referenced from:' xcode.log || tail -n 12 xcode.log; } | sed -n '1,35s/^/::error::/p'
+              exit 1
+            fi
             app="build-ios/Build/Products/Release-$sdk/OrbitPop.app"
             test -x "$app/OrbitPop"
             for file in Melo.vrm Seren.vrm Lumi.vrm type.png; do cmp "assets/$file" "$app/$file"; done
@@ -30,7 +33,12 @@ jobs:
           zip -q -r OrbitPop-3.0.0-iPhone-Unsigned.ipa Payload
           shasum -a 256 *.ipa
       - name: Exercise menu, models, audio, pause and resume on an iPhone simulator
-        run: bash ios/check-simulator.sh
+        run: |
+          set -eo pipefail
+          if ! bash ios/check-simulator.sh 2>&1 | tee simulator.log; then
+            tail -n 20 simulator.log | sed 's/^/::error::/'
+            exit 1
+          fi
       - name: Save simulator screenshots and build
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
