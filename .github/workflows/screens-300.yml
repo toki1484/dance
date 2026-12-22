@@ -1,0 +1,63 @@
+name: Capture iPhone screens from Orbit Pop v3.0.0
+on:
+  push:
+    branches: [release-assets/screens-3.0.0]
+    paths: [.github/workflows/screens-300.yml]
+permissions:
+  contents: write
+jobs:
+  screens:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: b367e028612fd76ad4b5cada3d3879c6abdc720f
+      - name: Keep each simulator test step open until the capture is saved
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('ios/SimulatorChecks.inc')
+          helper='''
+          - (void)waitForCapture:(NSString*)name {
+              NSString* file = [[NSTemporaryDirectory() stringByAppendingPathComponent:name] stringByAppendingString:@".saved"];
+              if (![NSFileManager.defaultManager fileExistsAtPath:file]) {
+                  [self performSelector:@selector(waitForCapture:) withObject:name afterDelay:.25];
+                  return;
+              }
+              if ([name isEqualToString:@"selection"]) [self startChecks];
+              if ([name isEqualToString:@"playing"]) [self pauseChecks];
+              if ([name isEqualToString:@"paused"]) [self finalChecks];
+          }
+          '''
+          s = p.read_text()
+          for checkpoint,action in [('selection','startChecks'),('playing','pauseChecks'),('paused','finalChecks')]:
+              s = s.replace('[self performSelector:@selector('+action+') withObject:nil afterDelay:3];','[self waitForCapture:@"'+checkpoint+'"];')
+          p.write_text(s+helper)
+          p=Path('ios/check-simulator.sh')
+          p.write_text(p.read_text().replace('sleep 0.4','sleep 1.5').replace('screenshot "checks/$name.png"', 'screenshot "checks/$name.png"\n  touch "$data/tmp/$name.saved"'))
+          PY
+          git diff --exit-code -- ios/OrbitPop.mm ios/OPAudio.mm ios/OPControls.mm src
+          if ! xcodebuild -quiet -project ios/OrbitPop.xcodeproj -scheme OrbitPop -configuration Release -derivedDataPath build-ios -sdk iphonesimulator -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee xcode.log; then
+            grep 'error:' xcode.log | sed 's/^/::error::/'
+            exit 1
+          fi
+          if ! bash ios/check-simulator.sh 2>&1 | tee sim.log; then
+            tail -n 16 sim.log | sed 's/^/::error::/'
+            exit 1
+          fi
+          ! cmp -s checks/selection.png checks/playing.png || exit 1
+          ! cmp -s checks/playing.png checks/paused.png || exit 1
+      - name: Replace only the two duplicate shots on the unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: toki1484/dance
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/toki1484/dance/releases/492179513 --jq '.tag_name, .draft, .target_commitish' | xargs)" = "v3.0.0 true b367e028612fd76ad4b5cada3d3879c6abdc720f"
+          test "$(gh api repos/toki1484/dance/releases/492179513 --jq '.assets[]|select(.name|endswith(".png"))|.digest' | sort -u)" = "sha256:d0d076d609f74bec3980e37c98c0a88243292ac9678931eb1b0791caca63653c"
+          cp checks/playing.png OrbitPop-3.0.0-Play.png
+          cp checks/selection.png OrbitPop-3.0.0-Menu.png
+          gh release upload v3.0.0 --clobber OrbitPop-3.0.0-Menu.png OrbitPop-3.0.0-Play.png
